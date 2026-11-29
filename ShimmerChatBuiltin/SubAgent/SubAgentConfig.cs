@@ -9,6 +9,13 @@ namespace ShimmerChatBuiltin.SubAgent
         public string OutputMode { get; set; } = "LastMessage";
 
         /// <summary>
+        /// 是否在 <c>subagent_call</c> 的工具返回里附带子代理的思考内容（信封的 <c>thinking</c> 数组）。
+        /// 与输出模式互不替换：只在输出模式不为 <c>None</c> 时生效；对 SubAgentNode / PostSubAgentNode
+        /// 的片段输出无影响（那两条路径只注入文本）。
+        /// </summary>
+        public bool IncludeThinking { get; set; }
+
+        /// <summary>
         /// 私有修饰器树（Pre-Generation）的 JSON 序列化。
         /// 非空时优先于 ModifierPresetId，对标 Agent.PreGenerationTreeJson。
         /// </summary>
@@ -32,6 +39,7 @@ namespace ShimmerChatBuiltin.SubAgent
             UseSharedPreset = UseSharedPreset,
             ModifierPresetId = ModifierPresetId,
             OutputMode = OutputMode,
+            IncludeThinking = IncludeThinking,
             ModifierTreeJson = ModifierTreeJson,
             PostGenerationTreeJson = PostGenerationTreeJson,
             Pinned = Pinned

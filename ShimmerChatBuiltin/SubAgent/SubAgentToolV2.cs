@@ -102,8 +102,9 @@ namespace ShimmerChatBuiltin.SubAgent
                 name = "subagent_call",
                 description = names.Count > 0
                     ? "Invoke a registered sub-agent. The result is a JSON envelope containing "
-                      + "'session_id' and 'output'; to continue the same conversation (keeping its history), "
-                      + "pass that 'session_id' back. Omit 'session_id' to start a new session. "
+                      + "'session_id' and 'output' (plus 'thinking' when that sub-agent is configured to return it); "
+                      + "to continue the same conversation (keeping its history), pass that 'session_id' back. "
+                      + "Omit 'session_id' to start a new session. "
                       + $"Available sub-agents: {string.Join(", ", names)}"
                     : "Invoke a registered sub-agent. (None registered yet.)",
                 parameters =
@@ -363,10 +364,21 @@ namespace ShimmerChatBuiltin.SubAgent
                 }
             }
 
-            var outputText = SubAgentFormatter.Format(config.OutputMode, host.CurrentContext);
+            var mode = string.IsNullOrWhiteSpace(config.OutputMode) ? "LastMessage" : config.OutputMode;
+            var outputText = SubAgentFormatter.Format(mode, host.CurrentContext);
             scope.Complete(outputText);
 
-            return Serialize(SuccessEnvelope(scope, config, outputText));
+            // FullJson 直接嵌入结构化数组，不在信封里再套一层字符串转义。
+            object output = mode == "FullJson"
+                ? SubAgentFormatter.BuildTranscript(host.CurrentContext)
+                : outputText;
+
+            // 思考是独立可选字段：输出模式为 None 时子代理不向父级返回任何内容，开关也就不生效。
+            var thinking = config.IncludeThinking && mode != "None"
+                ? SubAgentFormatter.CollectThinking(host.CurrentContext)
+                : null;
+
+            return Serialize(SuccessEnvelope(scope, config, output, thinking));
         }
 
         #region 结果信封
@@ -379,7 +391,7 @@ namespace ShimmerChatBuiltin.SubAgent
         }
 
         private static ToolEnvelope SuccessEnvelope(
-            SubAgentSessionRunScope scope, SubAgentConfig config, string outputText)
+            SubAgentSessionRunScope scope, SubAgentConfig config, object output, List<string>? thinking)
         {
             var envelope = new ToolEnvelope
             {
@@ -388,7 +400,8 @@ namespace ShimmerChatBuiltin.SubAgent
                 Subagent = config.Name,
                 Status = StatusText(scope.Session.Status),
                 MessageCount = scope.Session.Messages.Count,
-                Output = outputText
+                Output = output,
+                Thinking = thinking is { Count: > 0 } ? thinking : null
             };
             ApplyPersistState(envelope, scope);
             return envelope;
@@ -450,7 +463,11 @@ namespace ShimmerChatBuiltin.SubAgent
             public int? MessageCount { get; set; }
 
             [JsonProperty("output", NullValueHandling = NullValueHandling.Ignore)]
-            public string? Output { get; set; }
+            public object? Output { get; set; }
+
+            /// <summary>子代理各轮 assistant 的思考原文（按轮次顺序）；仅配置开启且输出模式不为 None 时出现。</summary>
+            [JsonProperty("thinking", NullValueHandling = NullValueHandling.Ignore)]
+            public List<string>? Thinking { get; set; }
 
             [JsonProperty("code", NullValueHandling = NullValueHandling.Ignore)]
             public string? Code { get; set; }

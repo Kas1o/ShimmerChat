@@ -1,6 +1,7 @@
 @attribute [PluginPanelAttribute("panel.sub_agent_sessions", "panel.sub_agent_sessions.desc", PanelDisplayPlace.Settings, Order = 4)]
 
 @using ShimmerChatBuiltin.SubAgent.Sessions
+@using ShimmerChatLib.Generation
 
 @implements IAsyncDisposable
 
@@ -384,6 +385,13 @@
                                     }
                                     else
                                     {
+                                        @if (!string.IsNullOrWhiteSpace(content.thinking))
+                                        {
+                                            <details class="sessions-msg-thinking" open="@(!_thinkingCollapsed)">
+                                                <summary>@Loc["panel_sub_agent_sessions.thinking"]</summary>
+                                                <div class="sessions-msg-thinking-body">@RenderThinking(content.thinking)</div>
+                                            </details>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(content.Content))
                                         {
                                             <div class="sessions-msg-body">@Display.Render(content.Content)</div>
@@ -500,6 +508,12 @@
     private bool _disposed;
     private DateTime? _lastChangeAt;
 
+    /// <summary>
+    /// 思考块是否默认折叠：与主聊天共用「思考折叠」设置（<c>App/thinking_collapsed</c>，缺省折叠）。
+    /// 只在初始化时读一次，避免每条消息都查一次 KV 存储。
+    /// </summary>
+    private bool _thinkingCollapsed = true;
+
     private bool _deleteSessionVisible;
     private bool _deleteGroupVisible;
     private DeleteGroupTarget? _groupToDelete;
@@ -515,7 +529,18 @@
         => SubAgentTranscriptWindow.Resolve(_selectedSession?.Messages.Count ?? 0, _transcriptStart);
 
     protected override void OnInitialized()
-        => RefreshCore(forceDetailReload: false, forceRender: true);
+    {
+        _thinkingCollapsed = ReadThinkingCollapsed();
+        RefreshCore(forceDetailReload: false, forceRender: true);
+    }
+
+    /// <summary>读取主聊天界面的「思考折叠」设置；未设置或值非法时按折叠处理。</summary>
+    private bool ReadThinkingCollapsed()
+        => !bool.TryParse(KVData.Read("App", "thinking_collapsed"), out var collapsed) || collapsed;
+
+    /// <summary>思考内容走与主聊天相同的渲染管线，位置标记为 Thinking。</summary>
+    private MarkupString RenderThinking(string thinking)
+        => Display.Render(thinking, null, null, allowCacheWrites: true, position: RenderPosition.Thinking);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

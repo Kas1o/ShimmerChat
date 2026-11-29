@@ -355,6 +355,32 @@
 .sessions-msg-role { font-weight: 600; }
 .sessions-msg-body { overflow-wrap: anywhere; }
 
+/* 思考块：与主聊天气泡里的折叠「思考」保持同一观感 */
+.sessions-msg-thinking {
+    margin-bottom: 8px;
+    font-size: var(--su-font-sm);
+    color: var(--su-text-1);
+}
+.sessions-msg-thinking summary {
+    cursor: pointer;
+    color: var(--su-text-2);
+    user-select: none;
+}
+.sessions-msg-thinking-body {
+    margin-top: 6px;
+    padding: 8px 10px;
+    background: var(--su-surface-3);
+    border-radius: var(--su-radius-sm);
+    border-left: 2px solid var(--su-border-1);
+    overflow-x: auto;
+    overflow-wrap: anywhere;
+}
+.sessions-msg-thinking-body img { max-width: 100%; height: auto; }
+.sessions-msg-thinking-body pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .sessions-toolcalls { margin-top: 8px; font-size: var(--su-font-sm); }
 .sessions-toolcalls summary { cursor: pointer; color: var(--su-text-2); }
 .sessions-toolcall { margin-top: 6px; }

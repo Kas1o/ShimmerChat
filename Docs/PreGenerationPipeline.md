@@ -223,8 +223,11 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   落盘失败不会中断调用，但会带上 `"persisted":false` 与 `persist_error`。
 - **上下文**：续聊时载入会话历史 + 本次 `task`，**不注入父级 Fragments**（与工具既有行为一致）；
   父级上下文只在 `SubAgentNode` 里注入。
-- **`output` 与 OutputMode**：`LastMessage` = 最终 AI 文本；`FullJson` = 整段交互的 JSON **字符串**，
-  即父级 prompt 里看到的是一段被转义的 JSON；`None` = 空字符串（仍返回 `session_id`）。
+- **`output` 与 OutputMode**：`LastMessage` = 最终 AI 文本（字符串）；`FullJson` = 整段交互的
+  **结构化 JSON 数组**（直接嵌进信封，不再套一层字符串转义）；`None` = 空字符串（仍返回 `session_id`）。
+- **`thinking` 独立开关**：`SubAgentConfig.IncludeThinking` 开启、且 OutputMode 不为 `None` 时，信封额外
+  返回 `thinking` 数组（按轮次顺序的 assistant 思考原文）；它与 OutputMode 互不替换，只作用于
+  `subagent_call`（`SubAgentNode` / `PostSubAgentNode` 的片段输出仍只有文本）。
 - **错误码**：`INVALID_ARGUMENTS`、`SUBAGENT_REQUIRED`、`SUBAGENT_NOT_REGISTERED`、`TREE_NOT_FOUND`、
   `INVALID_SESSION_ID`、`SESSION_NOT_FOUND`、`SESSION_OWNER_MISMATCH`、`SESSION_STORE_ERROR`、
   `NO_API`、`TREE_FAILED`、`LOOP_FAILED`。
