@@ -1,13 +1,20 @@
 using System.Text;
-using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.FileSystem
 {
-    public class FileSystemReadToolV2 : IAutoCreateToolV2
+    /// <summary>
+    /// 读取文本文件。实现 <see cref="IToolV3"/>：参数非法 / 越权 / 文件不存在返回结构化失败，
+    /// 读取走异步 IO 并响应本轮取消令牌（用户取消时抛 <see cref="OperationCanceledException"/>，
+    /// 由执行节点中止本轮，而不是伪造一个"读取失败"的文本结果）。
+    /// </summary>
+    public class FileSystemReadToolV2 : IAutoCreateToolV2, IToolV3
     {
+        /// <summary>单次最多返回的字节数；超出时只读前这么多并注明截断。</summary>
+        private const long MaxSize = 500 * 1024;
+
         private readonly IKVDataService _kvData;
 
         public static string NameKey => "tool.read_file";
@@ -39,74 +46,103 @@ namespace ShimmerChatBuiltin.FileSystem
             ]
         };
 
-        public Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            var a = JsonConvert.DeserializeObject<ReadInput>(input);
-            return Task.FromResult(Read(a.path));
-        }
+            ct.ThrowIfCancellationRequested();
 
-        private string Read(string? path)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-                return "Error: path parameter is required.";
+            if (!context.TryGetArguments<ReadInput>(out var args, out var argumentError) || args == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
 
+            var rawPath = args.path?.Trim();
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'path' is required.");
+
+            string path;
             try
             {
-                path = Path.GetFullPath(path);
-                var config = FileSystemConfigManager.Load(_kvData);
-
-                if (!FileSystemConfigManager.IsPathAllowed(path, config))
-                    return $"Access denied: path '{path}' is not allowed.";
-
-                if (!File.Exists(path))
-                    return $"File not found: {path}";
-
-                var fi = new FileInfo(path);
-                const long maxSize = 500 * 1024;
-
-                byte[] bytes;
-                if (fi.Length > maxSize)
-                {
-                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read);
-                    bytes = new byte[maxSize];
-                    fs.ReadExactly(bytes, 0, (int)maxSize);
-                }
-                else
-                {
-                    bytes = File.ReadAllBytes(path);
-                }
-
-                var (content, encoding, isBinary) = FileSystemHelper.DetectEncodingAndRead(bytes);
-
-                var sb = new StringBuilder();
-                sb.AppendLine($"File: {path}");
-                sb.AppendLine($"Size: {FileSystemHelper.FormatSize(fi.Length)}");
-
-                if (isBinary)
-                {
-                    sb.AppendLine("Type: Binary file detected.");
-                    sb.AppendLine($"Last Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
-                    return sb.ToString();
-                }
-
-                sb.AppendLine($"Encoding: {encoding}");
-                sb.AppendLine($"Last Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
-
-                if (fi.Length > maxSize)
-                    sb.AppendLine($"Note: Showing first {maxSize / 1024}KB only.");
-
-                sb.AppendLine();
-                sb.AppendLine("--- Content ---");
-                sb.Append(content);
-
-                return sb.ToString();
+                path = Path.GetFullPath(rawPath);
             }
             catch (Exception ex)
             {
-                return $"Error reading file: {ex.Message}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"Invalid path: '{rawPath}'.",
+                    ex.ToString());
             }
+
+            var config = FileSystemConfigManager.Load(_kvData);
+            if (!FileSystemConfigManager.IsPathAllowed(path, config))
+                return ToolResult.Fail(
+                    ToolErrorCodes.AccessDenied,
+                    $"Access denied: path '{path}' is not allowed.");
+
+            if (Directory.Exists(path))
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"Path is a directory, not a file: {path}");
+
+            if (!File.Exists(path))
+                return ToolResult.Fail(ToolErrorCodes.TargetNotFound, $"File not found: {path}");
+
+            var fi = new FileInfo(path);
+
+            byte[] bytes;
+            try
+            {
+                if (fi.Length > MaxSize)
+                {
+                    await using var fs = new FileStream(
+                        path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
+                    bytes = new byte[MaxSize];
+                    await fs.ReadExactlyAsync(bytes, 0, (int)MaxSize, ct);
+                }
+                else
+                {
+                    bytes = await File.ReadAllBytesAsync(path, ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 用户取消：交给执行节点按取消处理，不能伪装成工具失败。
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail(
+                    ToolErrorCodes.ServiceError,
+                    $"Failed to read file: {path}",
+                    ex.ToString());
+            }
+
+            var (content, encoding, isBinary) = FileSystemHelper.DetectEncodingAndRead(bytes);
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"File: {path}");
+            sb.AppendLine($"Size: {FileSystemHelper.FormatSize(fi.Length)}");
+
+            if (isBinary)
+            {
+                sb.AppendLine("Type: Binary file detected.");
+                sb.AppendLine($"Last Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
+                return ToolResult.Ok(sb.ToString());
+            }
+
+            sb.AppendLine($"Encoding: {encoding}");
+            sb.AppendLine($"Last Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
+
+            if (fi.Length > MaxSize)
+                sb.AppendLine($"Note: Showing first {MaxSize / 1024}KB only.");
+
+            sb.AppendLine();
+            sb.AppendLine("--- Content ---");
+            sb.Append(content);
+
+            return ToolResult.Ok(sb.ToString());
         }
 
-        private struct ReadInput { public string? path { get; set; } }
+        private sealed class ReadInput
+        {
+            public string? path { get; set; }
+        }
     }
 }

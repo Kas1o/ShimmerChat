@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib.Generation;
 
@@ -6,8 +5,12 @@ namespace ShimmerChatBuiltin.Memory
 {
     /// <summary>
     /// 记忆工具：新增 / 删除 / 搜索。文本写入真值库，向量写穿到当前模型索引。
+    /// <para>
+    /// 实现 <see cref="IToolV3"/>：本轮取消令牌贯穿嵌入、向量写入与检索；
+    /// 未配置嵌入模型 / 宿主没有向量存储 / 索引未就绪都返回结构化失败，而不是抛异常。
+    /// </para>
     /// </summary>
-    public class MemoryToolV2 : IAutoCreateToolV2
+    public class MemoryToolV2 : IAutoCreateToolV2, IToolV3
     {
         private readonly PersistentEnv _env;
 
@@ -40,93 +43,119 @@ namespace ShimmerChatBuiltin.Memory
             ]
         };
 
-        public async Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
+
             if (_env is null)
                 throw new InvalidOperationException("MemoryToolV2 必须通过 Create(PersistentEnv) 创建。");
 
-            var action = JsonConvert.DeserializeObject<InputAction>(input);
-            var vectorStore = _env.VectorStore
-                ?? throw new InvalidOperationException("当前宿主没有提供向量存储。");
+            if (!context.TryGetArguments<InputAction>(out var action, out var argumentError) ||
+                action == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
+
+            var vectorStore = _env.VectorStore;
+            if (vectorStore == null)
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    "The memory vector store is not available in this host.");
 
             var (config, configError) = MemoryModelConfig.Load(_env.KVData);
             if (config is null)
-                throw new InvalidDataException(configError ?? "嵌入模型未配置。");
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    "Embedding model is not configured. Configure it in Settings → Memory.",
+                    configError);
 
             var agentId = MemoryPartition.ForAgent(_env.AgentGuid);
             var service = new MemoryIndexService(MemoryStoreProvider.Current, vectorStore, config);
 
-            return action.action switch
+            return action.action?.ToLowerInvariant() switch
             {
-                "add" => await HandleAdd(service, agentId, action),
-                "delete" => await HandleDelete(service, agentId, action),
-                "search" => await HandleSearch(service, agentId, action),
-                _ => "Unknown action."
+                "add" => await HandleAdd(service, agentId, action, ct),
+                "delete" => await HandleDelete(service, agentId, action, ct),
+                "search" => await HandleSearch(service, agentId, action, ct),
+                null or "" => ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'action' is required."),
+                _ => ToolResult.Fail(ToolErrorCodes.InvalidArguments, $"Unknown action '{action.action}'.")
             };
         }
 
-        private async Task<string> HandleAdd(MemoryIndexService service, string agentId, InputAction action)
+        private async Task<ToolResult> HandleAdd(
+            MemoryIndexService service, string agentId, InputAction action, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(action.content))
-                return "[Tool error] Content cannot be empty when adding memory.";
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments, "'content' cannot be empty when adding memory.");
 
             try
             {
-                var record = await service.AddAsync(agentId, action.content, source: _env.ChatGuid.ToString());
-                return $"Memory added: {record.Id}";
+                var record = await service.AddAsync(
+                    agentId, action.content, source: _env.ChatGuid.ToString(), ct: ct);
+                return ToolResult.Ok($"Memory added: {record.Id}");
             }
             catch (MemoryVectorSyncException ex)
             {
-                return $"[Tool error] {ex.Message}";
+                return ToolResult.Fail(ToolErrorCodes.ServiceError, ex.Message, ex.ToString());
             }
         }
 
-        private async Task<string> HandleDelete(MemoryIndexService service, string agentId, InputAction action)
+        private async Task<ToolResult> HandleDelete(
+            MemoryIndexService service, string agentId, InputAction action, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(action.id))
-                return "[Tool error] ID cannot be empty when deleting memory.";
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments, "'id' cannot be empty when deleting memory.");
 
             var record = MemoryStoreProvider.Current.Get(action.id);
+            // 不存在 / 不属于当前 Agent：作为查询结果告诉模型，不是工具故障。
             if (record is null || !string.Equals(record.AgentId, agentId, StringComparison.Ordinal))
-                return $"Memory with ID {action.id} not found.";
+                return ToolResult.Ok($"Memory with ID {action.id} not found.");
 
-            await service.DeleteAsync(action.id);
-            return $"Memory with ID {action.id} deleted.";
+            await service.DeleteAsync(action.id, ct);
+            return ToolResult.Ok($"Memory with ID {action.id} deleted.");
         }
 
-        private async Task<string> HandleSearch(MemoryIndexService service, string agentId, InputAction action)
+        private async Task<ToolResult> HandleSearch(
+            MemoryIndexService service, string agentId, InputAction action, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(action.content))
-                return "[Tool error] Content cannot be empty when searching memory.";
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments, "'content' cannot be empty when searching memory.");
 
             if (string.Equals(action.search_mode, "keyword", StringComparison.OrdinalIgnoreCase))
             {
-                var keywordHits = service.SearchKeyword(agentId, action.content, 5);
-                if (keywordHits.Count == 0) return "Search Results: (empty)";
+                ct.ThrowIfCancellationRequested();
 
-                return "Search Results:\n" + string.Join("\n", keywordHits.Select(x => $"ID: {x.Id}, Content: {x.Content}"));
+                var keywordHits = service.SearchKeyword(agentId, action.content, 5);
+                if (keywordHits.Count == 0) return ToolResult.Ok("Search Results: (empty)");
+
+                return ToolResult.Ok("Search Results:\n" +
+                    string.Join("\n", keywordHits.Select(x => $"ID: {x.Id}, Content: {x.Content}")));
             }
 
             try
             {
-                var hits = await service.SearchAsync(agentId, [action.content], 5, 0f);
-                if (hits.Count == 0) return "Search Results: (empty)";
+                var hits = await service.SearchAsync(agentId, [action.content], 5, 0f, ct);
+                if (hits.Count == 0) return ToolResult.Ok("Search Results: (empty)");
 
-                return "Search Results:\n" + string.Join("\n",
-                    hits.Select(x => $"ID: {x.Id}, Score: {x.Score:F4}, Content: {x.Content}"));
+                return ToolResult.Ok("Search Results:\n" + string.Join("\n",
+                    hits.Select(x => $"ID: {x.Id}, Score: {x.Score:F4}, Content: {x.Content}")));
             }
             catch (MemoryNotReadyException ex)
             {
-                return $"[Tool error] Memory index is not ready ({ex.Status}). Build or verify it in Settings first.";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    $"Memory index is not ready ({ex.Status}). Build or verify it in Settings first.",
+                    ex.ToString());
             }
         }
 
-        private struct InputAction
+        private sealed class InputAction
         {
-            public string action { get; set; }
+            public string? action { get; set; }
             public string? content { get; set; }
             public string? id { get; set; }
-            public string search_mode { get; set; }
+            public string? search_mode { get; set; }
         }
     }
 }

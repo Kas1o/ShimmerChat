@@ -281,7 +281,19 @@ public class MyPluginInitializer : IPluginInitializer
 
 ## 4. 自定义工具
 
-### 方式 A：自动创建工具（IAutoCreateToolV2）
+### 接口代次
+
+| 接口 | 状态 | 能力 |
+|------|------|------|
+| `IToolV3` | **新工具一律实现** | 类型化参数（`ToolInvocationContext`）、结构化结果（`ToolResult`）、本轮取消令牌 |
+| `IToolV2` | 兼容保留 | 只有字符串入口，拿不到取消令牌；执行节点把返回值包装成 `ToolResult.Ok` 后行为不变 |
+| `IAutoCreateToolV2` | 自动发现 | 继承 `IToolV2`；再实现 `IToolV3` 即可，无需新的注册表或元数据 |
+
+执行节点（`PostToolCallNode`、CodeAct 的嵌套调用、文件系统作用域包装器）按 `IToolV3` → `IToolV2` 分派。
+`IToolV3` 的旧入口有默认实现，会抛 `NotSupportedException`——**不要**通过 `IToolV2.ExecuteAsync(string)` 调用新工具。
+内置工具现已全部实现 `IToolV3`（`CodeActToolV2` 与文件系统作用域包装器为了兼容仍同时声明两个接口）。
+
+### 方式 A：自动创建工具（IAutoCreateToolV2 + IToolV3）
 
 推荐用于无外部构造依赖的工具。实现后会自动出现在工具类型选择器中（元数据由 `ToolRegistry` 扫描）；
 仍需由工具节点（如 `ToolInstantiateNode`、工具预设节点）把实例加入本轮 `Transient.Tools`。
@@ -290,7 +302,7 @@ public class MyPluginInitializer : IPluginInitializer
 using ShimmerChatLib.Generation;
 using SharperLLM.FunctionCalling;
 
-public class MyTool : IAutoCreateToolV2
+public class MyTool : IAutoCreateToolV2, IToolV3
 {
     // ========== static abstract 元数据 ==========
     public static string NameKey => "tool.my_tool";
@@ -300,20 +312,15 @@ public class MyTool : IAutoCreateToolV2
     public static IAutoCreateToolV2 Create(PersistentEnv env)
     {
         // env 提供 KVData、ChatGuid、AgentGuid 等持久化服务
-        return new MyTool(env.KVData, env.AgentGuid);
+        return new MyTool(env.KVData);
     }
 
     // ========== 实例成员 ==========
     private readonly IKVDataService _kvData;
-    private readonly Guid _agentGuid;
 
-    private MyTool(IKVDataService kvData, Guid agentGuid)
-    {
-        _kvData = kvData;
-        _agentGuid = agentGuid;
-    }
+    private MyTool(IKVDataService kvData) => _kvData = kvData;
 
-    // 无参构造供反序列化使用
+    // 无参构造供反序列化 / 扫描使用
     public MyTool() { }
 
     public Tool GetDefinition()
@@ -322,64 +329,72 @@ public class MyTool : IAutoCreateToolV2
         {
             name = "my_tool",
             description = "执行自定义操作",
-            parameters = new List<(ToolParameter, bool)>
-            {
+            parameters =
+            [
                 (new ToolParameter
                 {
                     name = "input",
                     type = ParameterType.String,
                     description = "输入文本"
                 }, true)
-            }
+            ]
         };
     }
 
-    public async Task<string> ExecuteAsync(string input)
+    public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
     {
-        MyArgs args;
-        try { args = Newtonsoft.Json.JsonConvert.DeserializeObject<MyArgs>(input) ?? new(); }
-        catch { return "Error: Invalid arguments. Expected JSON with 'input' field."; }
+        // 关键：先响应取消；异步调用一律把 ct 传下去
+        ct.ThrowIfCancellationRequested();
+
+        if (!context.TryGetArguments<MyArgs>(out var args, out var error) || args == null)
+            return ToolResult.Fail(ToolErrorCodes.InvalidArguments, error ?? "Invalid arguments.");
 
         if (string.IsNullOrWhiteSpace(args.input))
-            return "Error: 'input' is required.";
+            return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'input' is required.");
 
-        // 正常业务逻辑
-        return $"处理完成: {args.input}";
+        var response = await SomeService.CallAsync(args.input, ct);
+        return ToolResult.Ok($"处理完成: {response}");
     }
 
-    private class MyArgs
+    private sealed class MyArgs
     {
         public string? input { get; set; }
     }
 }
 ```
 
-### 工具错误处理原则
+### 工具错误、取消与交互契约
 
-| 错误类型 | 处理方式 | 示例 |
-|----------|----------|------|
-| **输入参数错误** | `return "Error: ..."` | JSON 格式错误、缺少必填字段、值不在枚举范围 |
-| **配置/环境错误** | `throw` 异常，终止生成 | API Key 未配置、依赖服务不可用、数据文件损坏 |
+| 情形 | 返回 |
+|------|------|
+| 参数缺失 / JSON 无法解析 / 类型不符 | `ToolResult.Fail(ToolErrorCodes.InvalidArguments, ...)` |
+| 目标不存在（文件、按 Id 寻址的对象） | `ToolResult.Fail(ToolErrorCodes.TargetNotFound, ...)` |
+| 访问策略拒绝 | `ToolResult.Fail(ToolErrorCodes.AccessDenied, ...)` |
+| 配置缺失 / 非法 | `ToolResult.Fail(ToolErrorCodes.ConfigInvalid, ..., details)` |
+| 外部服务失败 | `ToolResult.Fail(ToolErrorCodes.ServiceError, ..., details)` |
+| 用户 / 宿主取消（`ct` 真取消） | **抛 `OperationCanceledException`** |
+| 工具内部超时（`ct` 未取消） | 预期失败返回 `ServiceError`；抛出时执行节点按超时处理 |
 
-- 输入错误返回错误字符串，LLM 能看到并尝试修正参数后重新调用。
-- 环境错误抛出异常，由执行管道捕获后报告给用户，因为 LLM 无法自行修复这类问题。
+- **取消必须贯穿**：HTTP 请求、文件 IO、脚本执行、`Task.Delay` 都传 `ct`；等待用户输入只能用
+  `env.Interactions.RequestAsync(chatGuid, request, timeout, ct)`（内部 `WaitAsync(ct)`），
+  禁止裸 `await tcs.Task`，否则整个对话在本轮内无法停止。
+- **不要**把取消吞成失败：`catch (OperationCanceledException) { return ToolResult.Fail(...) }` 会让
+  用户按了停止后仍继续下一轮。需要区分"内部超时"时用
+  `catch (OperationCanceledException) when (!ct.IsCancellationRequested)`。
+- 需要用户输入时，没有交互通道（如子代理虚拟会话）立即返回
+  `ToolErrorCodes.InteractionUnavailable`，不无声空等。
+- 工具只产出数据与结果，不在工具里拼接给模型看的提示词文本（提示词属于节点/片段）。
+- 预期内的失败是**返回值**；只有编程错误、宿主契约被破坏才抛异常。`continueOnToolError=true`
+  时执行节点会把异常转成 `[Tool error]` 文本，**并写入 DebugOutput**。
 
-```csharp
-// 正确示例
-var kvData = env.KVData ?? throw new InvalidOperationException("KVData is not available");
-var config = kvData.Read("MyPlugin", "config");
-if (string.IsNullOrEmpty(config))
-    return "Error: Plugin not configured. Please set up in Settings.";
-```
+### 方式 B：手动创建工具（专用节点实例化）
 
-### 方式 B：手动创建工具（IToolV2 + 专用节点）
+用于需要特殊构造参数、或只能由 Agent 树中的专用节点带上下文创建的实例。
+实现 `IToolV3`，再写一个 `IPreGenerationNode`，在 `ExecuteAsync` 中创建实例并加入
+`context.Env.Transient.Tools`（同一次生成内需要共享状态的，先查找已有实例再复用）。
 
-用于需要特殊构造参数或由 Agent 树中的专用节点手动实例化的工具。
-
-1. 实现 `IToolV2`（不需要 `IAutoCreateToolV2`）
-2. 编写对应的 `IPreGenerationNode`，在 `ExecuteAsync` 中创建工具实例并加入 `context.Env.Transient.Tools`
-
-参见 `SubAgentToolV2` + `SubAgentToolNode` 的组合模式。
+参见 `SubAgentToolV2` + `SubAgentToolNode` 的组合模式：工具本身不是 `IAutoCreateToolV2`，
+由节点把配置注册进去，工具实例在多轮之间共享。
 
 ---
 

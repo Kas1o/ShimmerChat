@@ -81,7 +81,9 @@ Data/
 `CollectionNotFound` / `DimensionMismatch` 会被转换成 `MemoryNotReadyException`，而不是通用错误。
 
 - `MemoryRetrieveNode`：索引未就绪时返回 `NodeResult.Failure`，终止本轮生成。
-- `MemoryToolV2`：索引未就绪时返回 `[Tool error]` 文本，不中断生成。
+- `MemoryToolV2`：实现 `IToolV3`，索引未就绪 / 嵌入模型未配置返回 `ToolResult.Fail(TOOL_CONFIG_INVALID)`，
+  由执行节点的 `continueOnToolError` 决定写成模型可见的 `[Tool error]` 文本还是中止本轮；
+  新增 / 删除 / 检索都会把本轮取消令牌传给嵌入与向量服务。
 - 删除记忆文本后，向量若暂时删不掉会成为孤儿，由设置页的「清理孤儿向量」或构建任务清理。
 
 ---

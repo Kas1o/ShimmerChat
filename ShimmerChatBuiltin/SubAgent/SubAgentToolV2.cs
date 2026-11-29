@@ -10,15 +10,19 @@ using ShimmerChatLib.Interface;
 namespace ShimmerChatBuiltin.SubAgent
 {
     /// <summary>
-    /// IToolV2 版本的 SubAgent 工具。
-    /// 内部维护 SubAgent 注册列表，GetDefinition 动态返回可用枚举。
+    /// SubAgent 工具。内部维护 SubAgent 注册列表，GetDefinition 动态返回可用枚举。
     /// <para>
     /// 每次调用都会落成一条持久会话：结果以 JSON 信封返回（含 <c>session_id</c>），
     /// 调用方传回 <c>session_id</c> 即可继续同一会话。会话存在 KVData 空间 <c>SubAgent</c>，
     /// 不写入 Chats / 消息存储。
     /// </para>
+    /// <para>
+    /// 实现 <see cref="IToolV3"/>：本轮取消令牌贯穿子代理的修饰器树、后处理管线与轮次循环。
+    /// 用户取消时抛 <see cref="OperationCanceledException"/>（会话状态记为 cancelled 后原样上抛），
+    /// 不把取消伪装成 <c>ok:false</c> 的工具结果——否则父级会以为子代理"正常失败"并继续循环。
+    /// </para>
     /// </summary>
-    public class SubAgentToolV2 : IToolV2
+    public class SubAgentToolV2 : IToolV3
     {
         /// <summary>工具返回信封里的错误码。面向 LLM，使用英文短标识。</summary>
         public static class ErrorCodes
@@ -34,6 +38,9 @@ namespace ShimmerChatBuiltin.SubAgent
             public const string NoApi = "NO_API";
             public const string TreeFailed = "TREE_FAILED";
             public const string LoopFailed = "LOOP_FAILED";
+
+            /// <summary>调用被用户 / 宿主取消（会话状态留痕用，不作为工具结果返回）。</summary>
+            public const string Cancelled = "CANCELLED";
         }
 
         private readonly IKVDataService _kvData;
@@ -139,27 +146,28 @@ namespace ShimmerChatBuiltin.SubAgent
             };
         }
 
-        public async Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            SubAgentCallArgs? args;
-            try
+            // 开始前就取消：不要创建/打开会话，避免留下一条永远 running 的空记录。
+            ct.ThrowIfCancellationRequested();
+
+            if (!context.TryGetArguments<SubAgentCallArgs>(out var args, out var argumentError) || args == null)
             {
-                args = string.IsNullOrWhiteSpace(input)
-                    ? null
-                    : JsonConvert.DeserializeObject<SubAgentCallArgs>(input);
-            }
-            catch (Exception ex)
-            {
-                return Serialize(ErrorEnvelope(null, null, ErrorCodes.InvalidArguments,
-                    $"Cannot parse tool arguments as JSON: {ex.Message}"));
+                return OkEnvelope(ErrorEnvelope(null, null, ErrorCodes.InvalidArguments,
+                    argumentError ?? "Invalid arguments."));
             }
 
-            if (args == null || string.IsNullOrWhiteSpace(args.subagent))
-                return Serialize(ErrorEnvelope(null, null, ErrorCodes.SubagentRequired, "subagent is required."));
+            return await RunCoreAsync(args, ct);
+        }
+
+        private async Task<ToolResult> RunCoreAsync(SubAgentCallArgs args, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(args.subagent))
+                return OkEnvelope(ErrorEnvelope(null, null, ErrorCodes.SubagentRequired, "subagent is required."));
 
             var entry = _entries.FirstOrDefault(e => e.ConfigName == args.subagent);
             if (entry == null)
-                return Serialize(ErrorEnvelope(null, args.subagent, ErrorCodes.SubagentNotRegistered,
+                return OkEnvelope(ErrorEnvelope(null, args.subagent, ErrorCodes.SubagentNotRegistered,
                     $"SubAgent '{args.subagent}' is not registered. " +
                     $"Available: {string.Join(", ", _entries.Select(e => e.ConfigName))}"));
 
@@ -168,7 +176,7 @@ namespace ShimmerChatBuiltin.SubAgent
             // 对齐 SubAgentNode：树解析失败时返回错误而非静默降级
             var rootNode = ResolveTree(config, _kvData);
             if (rootNode == null)
-                return Serialize(ErrorEnvelope(null, config.Name, ErrorCodes.TreeNotFound,
+                return OkEnvelope(ErrorEnvelope(null, config.Name, ErrorCodes.TreeNotFound,
                     $"Tree for '{config.Name}' not found. Check config or shared preset."));
 
             var task = string.IsNullOrWhiteSpace(args.task) ? "Execute the configured task." : args.task!;
@@ -178,15 +186,15 @@ namespace ShimmerChatBuiltin.SubAgent
             if (!string.IsNullOrWhiteSpace(sessionIdArg))
             {
                 if (!Guid.TryParse(sessionIdArg, out var sessionId))
-                    return Serialize(ErrorEnvelope(null, config.Name, ErrorCodes.InvalidSessionId,
+                    return OkEnvelope(ErrorEnvelope(null, config.Name, ErrorCodes.InvalidSessionId,
                         $"session_id '{sessionIdArg}' is not a valid GUID."));
 
                 var opened = SubAgentSessionStore.Open(_kvData, _debugOutput, sessionId);
                 if (opened.Status == SubAgentSessionLoadStatus.NotFound)
-                    return Serialize(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionNotFound,
+                    return OkEnvelope(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionNotFound,
                         $"Session '{sessionId}' was not found. Omit session_id to start a new session."));
                 if (opened.Scope == null)
-                    return Serialize(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionStoreError,
+                    return OkEnvelope(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionStoreError,
                         $"Session '{sessionId}' could not be loaded: {opened.Error}"));
 
                 scope = opened.Scope;
@@ -194,7 +202,7 @@ namespace ShimmerChatBuiltin.SubAgent
                 {
                     var owner = $"'{scope.Session.ConfigName}' ({scope.Session.ConfigGuid})";
                     scope.Dispose();
-                    return Serialize(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionOwnerMismatch,
+                    return OkEnvelope(ErrorEnvelope(sessionId, config.Name, ErrorCodes.SessionOwnerMismatch,
                         $"Session '{sessionId}' belongs to sub-agent config {owner}, not " +
                         $"'{config.Name}' ({config.Guid}). Omit session_id to start a new session."));
                 }
@@ -212,7 +220,7 @@ namespace ShimmerChatBuiltin.SubAgent
                     _chatGuid, _agentGuid);
 
                 if (started.Scope == null)
-                    return Serialize(ErrorEnvelope(null, config.Name, ErrorCodes.SessionStoreError,
+                    return OkEnvelope(ErrorEnvelope(null, config.Name, ErrorCodes.SessionStoreError,
                         $"Failed to create a session for '{config.Name}': {started.Error}"));
 
                 scope = started.Scope;
@@ -220,11 +228,23 @@ namespace ShimmerChatBuiltin.SubAgent
 
             using (scope)
             {
-                return await RunAsync(scope, entry, rootNode);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return await RunAsync(scope, entry, rootNode, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    // 取消是"本轮被中止"，不是工具结果：会话状态留痕后原样上抛，
+                    // 让执行节点中止本轮，而不是写回一条 ok:false 的信封继续循环。
+                    scope.Fail(ErrorCodes.Cancelled, "The call was cancelled before it finished.");
+                    throw;
+                }
             }
         }
 
-        private async Task<string> RunAsync(SubAgentSessionRunScope scope, SubAgentEntry entry, PreGenerationNodeWrapper rootNode)
+        private async Task<ToolResult> RunAsync(SubAgentSessionRunScope scope, SubAgentEntry entry,
+            PreGenerationNodeWrapper rootNode, CancellationToken ct)
         {
             var config = entry.Config;
             var session = scope.Session;
@@ -255,11 +275,15 @@ namespace ShimmerChatBuiltin.SubAgent
             // 执行修饰器树（与 SubAgentNode / PostSubAgentNode 一致）
             try
             {
-                var ctx = new PreNodeExecutionContext(subEnv, CancellationToken.None);
+                var ctx = new PreNodeExecutionContext(subEnv, ct);
                 var result = await rootNode.ExecuteAsync(ctx);
                 if (!result.Success)
                     return Fail(scope, config, ErrorCodes.TreeFailed,
                         $"[SubAgent Tree Error: {result.Message}]", result.Message);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -295,7 +319,7 @@ namespace ShimmerChatBuiltin.SubAgent
                     try
                     {
                         var result = await mgr.ExecuteAsync(postAgent, msg, fragments, persistent,
-                            new PostPipelineContext { Tools = roundTools }, CancellationToken.None);
+                            new PostPipelineContext { Tools = roundTools }, ct);
                         var appended = persistent.Chat.Messages
                             .Where(m => !beforeIds.Contains(m.Id))
                             .ToList();
@@ -305,6 +329,11 @@ namespace ShimmerChatBuiltin.SubAgent
                             LoopDirective = result.LoopDirective,
                             Appended = appended
                         };
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        // 子代理内部的工具/交互被取消：与主流程一致，向上抛而不是伪装成后处理失败。
+                        throw;
                     }
                     catch (Exception ex)
                     {
@@ -325,7 +354,7 @@ namespace ShimmerChatBuiltin.SubAgent
                 persistent.Chat.Messages = new ObservableCollection<Message>(fullChatMessages);
                 persistent.Chat.NormalizeOrder();
                 var newEnv = new PreGenerationEnv(persistent);
-                var newCtx = new PreNodeExecutionContext(newEnv, CancellationToken.None);
+                var newCtx = new PreNodeExecutionContext(newEnv, ct);
                 await rootNode.ExecuteAsync(newCtx);
                 return newEnv.Transient.Fragments.ToList();
             };
@@ -341,7 +370,12 @@ namespace ShimmerChatBuiltin.SubAgent
             {
                 await loop.RunAsync(api, toolDefs, host,
                     maxRounds: Int32.MaxValue,
-                    ct: CancellationToken.None);
+                    ct: ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 取消不能落成 LoopFailed；作用域在 RunCoreAsync 里留痕后继续上抛。
+                throw;
             }
             catch (Exception ex)
             {
@@ -378,17 +412,24 @@ namespace ShimmerChatBuiltin.SubAgent
                 ? SubAgentFormatter.CollectThinking(host.CurrentContext)
                 : null;
 
-            return Serialize(SuccessEnvelope(scope, config, output, thinking));
+            return OkEnvelope(SuccessEnvelope(scope, config, output, thinking));
         }
 
         #region 结果信封
 
-        private string Fail(SubAgentSessionRunScope scope, SubAgentConfig config,
+        private ToolResult Fail(SubAgentSessionRunScope scope, SubAgentConfig config,
             string code, string displayMessage, string? detail)
         {
             scope.Fail(code, detail ?? displayMessage);
-            return Serialize(ErrorEnvelope(scope.Session.Id, config.Name, code, displayMessage, scope));
+            return OkEnvelope(ErrorEnvelope(scope.Session.Id, config.Name, code, displayMessage, scope));
         }
+
+        /// <summary>
+        /// 子代理的"业务失败"是信封里的 <c>ok:false</c>，不是 <see cref="ToolResultStatus.Failed"/>：
+        /// 信封里的 <c>session_id</c> 必须让模型看到（用于续聊），而 Failed 结果会被执行节点
+        /// 改写成 <c>[Tool error]</c> 文本并丢掉信封。
+        /// </summary>
+        private static ToolResult OkEnvelope(ToolEnvelope envelope) => ToolResult.Ok(Serialize(envelope));
 
         private static ToolEnvelope SuccessEnvelope(
             SubAgentSessionRunScope scope, SubAgentConfig config, object output, List<string>? thinking)

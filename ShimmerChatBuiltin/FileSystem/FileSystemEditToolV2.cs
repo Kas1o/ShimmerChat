@@ -1,12 +1,15 @@
 using System.Text;
-using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.FileSystem
 {
-    public class FileSystemEditToolV2 : IAutoCreateToolV2
+    /// <summary>
+    /// 按字符串替换编辑文本文件。实现 <see cref="IToolV3"/>：读写走异步 IO 并响应取消令牌；
+    /// 参数非法、越权、目标文本不存在都返回结构化失败。
+    /// </summary>
+    public class FileSystemEditToolV2 : IAutoCreateToolV2, IToolV3
     {
         private readonly IKVDataService _kvData;
 
@@ -37,62 +40,121 @@ namespace ShimmerChatBuiltin.FileSystem
             ]
         };
 
-        public Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            var a = JsonConvert.DeserializeObject<EditInput>(input);
-            return Task.FromResult(Edit(a.path, a.old_string, a.new_string, a.replace_all ?? false));
-        }
+            ct.ThrowIfCancellationRequested();
 
-        private string Edit(string? path, string? oldString, string? newString, bool replaceAll)
-        {
-            if (string.IsNullOrWhiteSpace(path)) return "Error: path parameter is required.";
-            if (oldString == null) return "Error: old_string parameter is required.";
-            newString ??= "";
-            if (oldString == newString) return "Error: old_string and new_string are identical.";
+            if (!context.TryGetArguments<EditInput>(out var args, out var argumentError) || args == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
+
+            var rawPath = args.path?.Trim();
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'path' is required.");
+
+            if (args.old_string == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'old_string' is required.");
+
+            if (args.new_string == null)
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    "'new_string' is required (pass an empty string to delete text).");
+
+            if (args.old_string == args.new_string)
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    "'old_string' and 'new_string' are identical.");
+
+            string path;
+            try
+            {
+                path = Path.GetFullPath(rawPath);
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"Invalid path: '{rawPath}'.",
+                    ex.ToString());
+            }
+
+            var config = FileSystemConfigManager.Load(_kvData);
+            if (!FileSystemConfigManager.IsPathAllowed(path, config))
+                return ToolResult.Fail(
+                    ToolErrorCodes.AccessDenied,
+                    $"Access denied: path '{path}' is not allowed.");
+
+            if (!File.Exists(path))
+                return ToolResult.Fail(ToolErrorCodes.TargetNotFound, $"File not found: {path}");
+
+            byte[] bytes;
+            try
+            {
+                bytes = await File.ReadAllBytesAsync(path, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail(
+                    ToolErrorCodes.ServiceError,
+                    $"Failed to read file: {path}",
+                    ex.ToString());
+            }
+
+            var (_, _, isBinary) = FileSystemHelper.DetectEncodingAndRead(bytes);
+            if (isBinary)
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"Target file appears to be binary: {path}");
+
+            var encoding = DetectFileEncoding(bytes);
+            var originalContent = encoding.GetString(bytes);
+
+            if (!originalContent.Contains(args.old_string, StringComparison.Ordinal))
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"'old_string' was not found in {path}.");
+
+            int occurrences;
+            string newContent;
+            if (args.replace_all)
+            {
+                occurrences = CountOccurrences(originalContent, args.old_string);
+                newContent = originalContent.Replace(args.old_string, args.new_string, StringComparison.Ordinal);
+            }
+            else
+            {
+                occurrences = 1;
+                int index = originalContent.IndexOf(args.old_string, StringComparison.Ordinal);
+                newContent = originalContent[..index] + args.new_string + originalContent[(index + args.old_string.Length)..];
+            }
+
+            Encoding writeEnc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            if (encoding == Encoding.Unicode) writeEnc = Encoding.Unicode;
+            else if (encoding == Encoding.BigEndianUnicode) writeEnc = Encoding.BigEndianUnicode;
+            else if (encoding == Encoding.UTF32) writeEnc = Encoding.UTF32;
 
             try
             {
-                path = Path.GetFullPath(path);
-                var config = FileSystemConfigManager.Load(_kvData);
-
-                if (!FileSystemConfigManager.IsPathAllowed(path, config))
-                    return $"Access denied: path '{path}' is not allowed.";
-
-                if (!File.Exists(path)) return $"File not found: {path}";
-
-                var bytes = File.ReadAllBytes(path);
-                var (_, _, isBinary) = FileSystemHelper.DetectEncodingAndRead(bytes);
-                if (isBinary) return "Error: target file appears to be binary.";
-
-                var encoding = DetectFileEncoding(bytes);
-                var originalContent = encoding.GetString(bytes);
-
-                if (!originalContent.Contains(oldString))
-                    return $"Error: old_string not found in file.";
-
-                int occurrences;
-                string newContent;
-                if (replaceAll)
-                {
-                    occurrences = CountOccurrences(originalContent, oldString);
-                    newContent = originalContent.Replace(oldString, newString);
-                }
-                else
-                {
-                    occurrences = 1;
-                    int index = originalContent.IndexOf(oldString, StringComparison.Ordinal);
-                    newContent = originalContent[..index] + newString + originalContent[(index + oldString.Length)..];
-                }
-
-                Encoding writeEnc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-                if (encoding == Encoding.Unicode) writeEnc = Encoding.Unicode;
-                else if (encoding == Encoding.BigEndianUnicode) writeEnc = Encoding.BigEndianUnicode;
-                else if (encoding == Encoding.UTF32) writeEnc = Encoding.UTF32;
-
-                File.WriteAllText(path, newContent, writeEnc);
-                return $"File edited successfully.\nFile: {path}\nReplaced: {(replaceAll ? $"{occurrences} occurrences" : "1 occurrence")}";
+                await File.WriteAllTextAsync(path, newContent, writeEnc, ct);
             }
-            catch (Exception ex) { return $"Error editing file: {ex.Message}"; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail(
+                    ToolErrorCodes.ServiceError,
+                    $"Failed to write file: {path}",
+                    ex.ToString());
+            }
+
+            return ToolResult.Ok(
+                $"File edited successfully.\nFile: {path}\n" +
+                $"Replaced: {(args.replace_all ? $"{occurrences} occurrences" : "1 occurrence")}");
         }
 
         private static Encoding DetectFileEncoding(byte[] bytes)
@@ -111,6 +173,12 @@ namespace ShimmerChatBuiltin.FileSystem
             return count;
         }
 
-        private struct EditInput { public string? path { get; set; } public string? old_string { get; set; } public string? new_string { get; set; } public bool? replace_all { get; set; } }
+        private sealed class EditInput
+        {
+            public string? path { get; set; }
+            public string? old_string { get; set; }
+            public string? new_string { get; set; }
+            public bool replace_all { get; set; }
+        }
     }
 }

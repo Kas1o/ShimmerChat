@@ -114,7 +114,7 @@ namespace ShimmerChatBuiltin.FileSystem
                     $"Path is a directory, not an image file: {path}");
 
             if (!File.Exists(path))
-                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, $"File not found: {path}");
+                return ToolResult.Fail(ToolErrorCodes.TargetNotFound, $"File not found: {path}");
 
             var file = new FileInfo(path);
             if (file.Length == 0)

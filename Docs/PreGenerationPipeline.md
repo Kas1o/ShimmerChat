@@ -230,7 +230,11 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   `subagent_call`（`SubAgentNode` / `PostSubAgentNode` 的片段输出仍只有文本）。
 - **错误码**：`INVALID_ARGUMENTS`、`SUBAGENT_REQUIRED`、`SUBAGENT_NOT_REGISTERED`、`TREE_NOT_FOUND`、
   `INVALID_SESSION_ID`、`SESSION_NOT_FOUND`、`SESSION_OWNER_MISMATCH`、`SESSION_STORE_ERROR`、
-  `NO_API`、`TREE_FAILED`、`LOOP_FAILED`。
+  `NO_API`、`TREE_FAILED`、`LOOP_FAILED`。业务失败仍以信封 `ok:false` 返回（这样 `session_id`
+  始终可见），不是 `ToolResultStatus.Failed`。
+- **取消**：`subagent_call` 实现 `IToolV3`，本轮取消令牌贯穿修饰器树、子代理后处理管线与轮次循环。
+  用户停止时抛 `OperationCanceledException`，会话状态记为 failed 且 `ErrorCode = CANCELLED`，
+  不返回 `ok:false` 信封——否则父级会把它当成"子代理正常失败"并继续循环。
 - **存储**：KVData 空间 `SubAgent`，`sessions` 为索引、`session_{guid:N}` 为单会话全量 JSON；
   不写入 `Chats` / 消息存储。查看、导出、删除见 Settings 的「SubAgent 会话」面板（`SubAgentSessionPanel`）。
 - **会话面板（大量数据下的可用性）**：列表按配置分组，组内默认只渲染前 20 条，底部「再显示」按批追加，

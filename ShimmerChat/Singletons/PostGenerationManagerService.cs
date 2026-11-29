@@ -92,6 +92,12 @@ namespace ShimmerChat.Singletons
                     ChatMutated = env.ChatMutated
                 };
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 用户停止 / 宿主取消：必须原样上抛，由生成会话按取消收尾。
+                // 若在这里转成 Fail，取消会被记成"后处理异常"并可能把半轮结果当正常响应提交。
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "[PostGeneration] 执行异常");

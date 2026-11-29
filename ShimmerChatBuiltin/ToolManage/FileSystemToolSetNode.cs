@@ -83,10 +83,21 @@ namespace ShimmerChatBuiltin.ToolManage
             FileSystemConfig nodeConfig, PreNodeExecutionContext context)
         {
             var meta = registry.FindByName(nameKey);
-            if (meta == null) return;
+            if (meta == null)
+            {
+                // 未注册不是"正常无事发生"：节点被配置为启用该工具，必须让排查者看到它没被加上。
+                persistent.DebugOutput.Write("FileSystemToolSetNode", "ToolSet",
+                    $"[{context.CurrentNodeName}] tool '{nameKey}' is not registered; it was not added.");
+                return;
+            }
 
             var tool = registry.CreateInstance(meta.Type, persistent);
-            if (tool == null) return;
+            if (tool == null)
+            {
+                persistent.DebugOutput.Write("FileSystemToolSetNode", "ToolSet",
+                    $"[{context.CurrentNodeName}] tool '{nameKey}' could not be instantiated; it was not added.");
+                return;
+            }
 
             // 概览工具没有路径参数，无需范围包装
             if (nameKey == FileSystemOverviewToolV2.NameKey)
@@ -164,6 +175,8 @@ namespace ShimmerChatBuiltin.ToolManage
 
                 if (_inner is IToolV3 v3)
                 {
+                    // 旧接口没有取消令牌的入口，只能传 None；生产路径（PostToolCallNode）
+                    // 总是走上面的结构化重载，那里会带上本轮 ct。
                     var result = await v3.ExecuteAsync(new ToolInvocationContext
                     {
                         ToolCallId = string.Empty,

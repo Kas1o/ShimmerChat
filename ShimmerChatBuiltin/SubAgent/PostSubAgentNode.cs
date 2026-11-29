@@ -112,6 +112,11 @@ namespace ShimmerChatBuiltin.SubAgent
                     return Fail(NodeErrorCodes.ServiceError,
                         loc.Format("node_err.subagent_tree_failed", result.Message));
             }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
+            {
+                // 用户取消：不要伪装成"子代理树失败"，由宿主按取消收尾。
+                throw;
+            }
             catch (Exception ex)
             {
                 return Fail(NodeErrorCodes.ServiceError,
@@ -158,6 +163,11 @@ namespace ShimmerChatBuiltin.SubAgent
                             Appended = appended
                         };
                     }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        // 子代理内部的工具/交互被取消：与主流程一致，向上抛而不是伪装成后处理失败。
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         debug.Write("PostSubAgentNode", "PostGeneration",
@@ -198,6 +208,10 @@ namespace ShimmerChatBuiltin.SubAgent
                 await loop.RunAsync(api, toolDefs, host,
                     maxRounds: MaxIterations,
                     ct: context.CancellationToken);
+            }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

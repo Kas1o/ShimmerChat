@@ -219,7 +219,7 @@ public class FileSystemImageReadToolTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingFile_FailsWithInvalidArguments()
+    public async Task MissingFile_FailsWithTargetNotFound()
     {
         var tool = new FileSystemImageReadToolV2(new FakeKVDataService(), new FakeImageAttachmentService());
         var path = Path.Combine(_directory, "nope.png");
@@ -227,7 +227,7 @@ public class FileSystemImageReadToolTests : IDisposable
         var result = await tool.ExecuteAsync(ContextFor(path, processing: null), CancellationToken.None);
 
         result.Status.Should().Be(ToolResultStatus.Failed);
-        result.ErrorCode.Should().Be(ToolErrorCodes.InvalidArguments);
+        result.ErrorCode.Should().Be(ToolErrorCodes.TargetNotFound);
         result.ErrorMessage.Should().Contain("File not found");
     }
 

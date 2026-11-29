@@ -30,6 +30,10 @@ internal sealed class FakeWebSearchProvider : IWebSearchProvider
     public List<WebSearchQuery> Requests { get; } = [];
     public List<string> FetchedUrls { get; } = [];
 
+    /// <summary>最近一次调用收到的取消令牌，用于断言工具确实把令牌传了下来。</summary>
+    public CancellationToken LastSearchToken { get; private set; }
+    public CancellationToken LastFetchToken { get; private set; }
+
     public WebSearchResponse Response { get; set; } = WebSearchResponse.Ok(
     [
         new WebSearchResultItem { Title = "T1", Url = "https://example.com/1", Snippet = "S1" }
@@ -40,12 +44,14 @@ internal sealed class FakeWebSearchProvider : IWebSearchProvider
 
     public Task<WebSearchResponse> SearchAsync(WebSearchQuery query, CancellationToken ct)
     {
+        LastSearchToken = ct;
         Requests.Add(query);
         return Task.FromResult(Response);
     }
 
     public Task<WebFetchResponse> FetchAsync(string url, CancellationToken ct)
     {
+        LastFetchToken = ct;
         FetchedUrls.Add(url);
         return Task.FromResult(FetchResponse);
     }

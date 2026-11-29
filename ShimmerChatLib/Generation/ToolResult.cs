@@ -92,7 +92,7 @@ namespace ShimmerChatLib.Generation
         /// <summary>代码工具被配置为不输出图像，却尝试附加图像。</summary>
         public const string ImageOutputDisabled = "TOOL_IMAGE_OUTPUT_DISABLED";
 
-        /// <summary>操作目标（Agent / 预设等按 Id 寻址的对象）不存在。</summary>
+        /// <summary>操作目标不存在：按 Id 寻址的对象（Agent / 预设）或按路径寻址的文件 / 目录。</summary>
         public const string TargetNotFound = "TOOL_TARGET_NOT_FOUND";
 
         /// <summary>操作目标受系统管理（如 "__default__" 预设），拒绝修改或删除。</summary>

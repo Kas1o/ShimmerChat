@@ -164,6 +164,32 @@ public class PostGenerationManagerServiceTests
         result.LoopDirective.Should().Be(PostLoopDirective.Stop);
     }
 
+    [Fact]
+    public async Task UserCancellation_PropagatesInsteadOfReturningFailure()
+    {
+        var chat = new Chat { Name = "c" };
+        var tree = _serializer.Serialize(new PostGenerationNodeWrapper(new PostToolCallNode(), "Tools"));
+        var (agent, persistent) = CreateRound(tree, chat);
+
+        using var cts = new CancellationTokenSource();
+        var response = new ChatMessage
+        {
+            Content = "",
+            toolCalls = [new SharperLLM.API.ToolCall { name = "slow", id = "call-1", arguments = "{}" }]
+        };
+
+        var act = () => CreateService().ExecuteAsync(
+            agent, response,
+            Array.Empty<ContextSegment>(), persistent,
+            new PostPipelineContext { Tools = [new CancellingTool(cts)] },
+            cts.Token);
+
+        // 取消 = 本轮被中止，不是"后处理失败"：必须原样抛给生成会话，
+        // 否则会被当成正常结束并把半轮结果提交。
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        chat.Messages.Should().BeEmpty();
+    }
+
     private sealed class StubTool : IToolV2
     {
         private readonly string _name;
@@ -174,5 +200,23 @@ public class PostGenerationManagerServiceTests
             => new() { name = _name, description = "stub" };
 
         public Task<string> ExecuteAsync(string input) => Task.FromResult($"{_name}ed");
+    }
+
+    /// <summary>模拟工具在等待用户输入时被用户停止：取消令牌后一直等待。</summary>
+    private sealed class CancellingTool : IToolV3
+    {
+        private readonly CancellationTokenSource _cts;
+
+        public CancellingTool(CancellationTokenSource cts) => _cts = cts;
+
+        public SharperLLM.FunctionCalling.Tool GetDefinition()
+            => new() { name = "slow", description = "cancelling" };
+
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
+        {
+            _cts.Cancel();
+            await Task.Delay(Timeout.Infinite, ct);
+            return ToolResult.Ok("never");
+        }
     }
 }

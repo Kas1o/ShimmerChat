@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
@@ -7,9 +6,10 @@ using ShimmerChatLib.Interface;
 namespace ShimmerChatBuiltin
 {
     /// <summary>
-    /// IAutoCreateToolV2 版本的 SetChatNameTool。
+    /// 设置当前对话名称。实现 <see cref="IToolV3"/>：参数非法返回结构化失败；
+    /// 保存是同步 KV 写入，但执行前仍响应取消令牌。
     /// </summary>
-    public class SetChatNameToolV2 : IAutoCreateToolV2
+    public class SetChatNameToolV2 : IAutoCreateToolV2, IToolV3
     {
         private readonly IKVDataService _kvData;
         private readonly Chat _chat;
@@ -39,16 +39,27 @@ namespace ShimmerChatBuiltin
             ]
         };
 
-        public Task<string> ExecuteAsync(string input)
+        public Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            var obj = JsonConvert.DeserializeObject<Dictionary<string, string>>(input);
-            if (obj != null && obj.TryGetValue("name", out var name))
-            {
-                _chat.Name = name;
-                _chat.Save(_kvData);
-                return Task.FromResult($"Chat name updated to: {name}");
-            }
-            return Task.FromResult("Error: name parameter is missing.");
+            ct.ThrowIfCancellationRequested();
+
+            if (!context.TryGetArguments<SetChatNameArguments>(out var args, out var argumentError) || args == null)
+                return Task.FromResult(ToolResult.Fail(ToolErrorCodes.InvalidArguments,
+                    argumentError ?? "Invalid arguments."));
+
+            var name = args.name?.Trim();
+            if (string.IsNullOrWhiteSpace(name))
+                return Task.FromResult(ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments, "'name' is required."));
+
+            _chat.Name = name;
+            _chat.Save(_kvData);
+            return Task.FromResult(ToolResult.Ok($"Chat name updated to: {name}"));
+        }
+
+        private sealed class SetChatNameArguments
+        {
+            public string? name { get; set; }
         }
     }
 }

@@ -5,7 +5,9 @@ CodeAct 把“调用一个工具”升级为“写一段 C# 代码来组合调�
 - `CodeActNode`（前生成节点）：把 `CodeActToolV2` 加入本轮工具列表；
 - `CodeActToolV2`（工具名 `codeact_csharp`）：用 Roslyn Scripting 执行模型给出的完整 C# 脚本。
 
-旧的 `InvokeCSharpV2`（`EvalCsharp`）保持原行为不变；两者可以同时存在，互不影响。
+旧的 `InvokeCSharpV2`（`EvalCsharp`）同样实现 `IToolV3`：参数错误、编译错误、运行期异常分别返回
+`TOOL_INVALID_ARGUMENTS` / `TOOL_CODE_COMPILATION_ERROR` / `TOOL_CODE_EXECUTION_ERROR`，
+取消令牌传给 Roslyn（协作式）。两者可以同时存在，互不影响。
 
 ---
 

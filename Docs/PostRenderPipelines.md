@@ -102,6 +102,22 @@ PostChat.Remove(env, target);
 
 安全网：`ResponseMessage.toolCalls` 非空且 `ToolCallsHandled == false` → `LogWarning` + `DebugOutput` + 强制 Stop。
 
+### 工具接口与取消
+
+`PostToolCallNode` 按 `IToolV3` → `IToolV2` 分派：
+
+- `IToolV3` 收到 `ToolInvocationContext`（tool_call id / 工具名 / 原始参数 JSON / 轮次）与本轮取消令牌，
+  返回结构化 `ToolResult`；`ToolResult.Images` 会写到 tool_result 消息的 `Message.Images`。
+- 旧 `IToolV2` 只收参数 JSON，返回值被包装成 `ToolResult.Ok`，行为与迁移前一致（但无法响应取消）。
+- 预期失败（`ToolResult.Fail`）在 `continueOnToolError=true` 时写成 `[Tool error] CODE: message` 给模型，
+  否则节点返回带错误码的 `NodeResult.Failure`；两条路径都会写 DebugOutput。
+- 工具抛出的异常在 `continueOnToolError=true` 时同样变成 `[Tool error]` 文本并留痕。
+
+**取消契约**：`ct` 真取消时工具抛出的 `OperationCanceledException` 会穿过执行节点、后处理管理器与轮次循环，
+由生成会话按“用户停止”收尾——不会写成工具错误，也不会提交半轮结果；`ct` 未取消却抛出的
+`OperationCanceledException` 视为工具内部超时，按失败处理。等待用户输入（如 `ask_user`）发生在
+`IToolV3.ExecuteAsync` 内部，用户停止时随 `ct` 一起中断。
+
 ### 内置节点
 
 | 节点 | 职责 |
@@ -134,7 +150,7 @@ PostChat.Remove(env, target);
 
 `GenerationManagerV2.MainLoopHost.OnAssistantCompleteAsync()` 每轮：
 
-1. 执行后处理树 → `PostPipelineResult`
+1. 执行后处理树 → `PostPipelineResult`（取消时 `OperationCanceledException` 直接上抛，不转成失败结果）
 2. 用 `ResponseMessage` 回写本轮消息，并提交节点追加的消息
 3. 顺序校验 + 消息数量与存储一致性校验（只告警，不自动修复）
 4. 按 `LoopDirective` 决定重建环境并继续，或结束

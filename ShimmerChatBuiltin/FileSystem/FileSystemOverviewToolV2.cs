@@ -2,13 +2,15 @@ using System.Runtime.InteropServices;
 using System.Text;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib.Generation;
+using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.FileSystem
 {
     /// <summary>
-    /// IAutoCreateToolV2 版本。无外部依赖，Create 直接 new。
+    /// 本地文件系统概览。无外部依赖，Create 直接 new。
+    /// 实现 <see cref="IToolV3"/>：不产生业务失败，但枚举驱动器前响应取消令牌。
     /// </summary>
-    public class FileSystemOverviewToolV2 : IAutoCreateToolV2
+    public class FileSystemOverviewToolV2 : IAutoCreateToolV2, IToolV3
     {
         public static string NameKey => "tool.file_system_overview";
         public static string DescriptionKey => "tool.file_system_overview.desc";
@@ -23,9 +25,13 @@ namespace ShimmerChatBuiltin.FileSystem
             parameters = null
         };
 
-        public Task<string> ExecuteAsync(string input) => Task.FromResult(GetOverview());
+        public Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(ToolResult.Ok(GetOverview(ct)));
+        }
 
-        private static string GetOverview()
+        private static string GetOverview(CancellationToken ct)
         {
             var sb = new StringBuilder();
             sb.AppendLine("=== File System Overview ===");
@@ -38,6 +44,7 @@ namespace ShimmerChatBuiltin.FileSystem
                 sb.AppendLine($"--- Drives ({drives.Length}) ---");
                 foreach (var drive in drives)
                 {
+                    ct.ThrowIfCancellationRequested();
                     try
                     {
                         var total = drive.TotalSize > 0 ? FileSystemHelper.FormatSize(drive.TotalSize) : "N/A";
@@ -47,22 +54,39 @@ namespace ShimmerChatBuiltin.FileSystem
                             : "N/A";
                         sb.AppendLine($"  {drive.Name} [{drive.DriveType}] {drive.VolumeLabel}  Total: {total}  Free: {free}  Used: {pct}");
                     }
-                    catch { sb.AppendLine($"  {drive.Name} [{drive.DriveType}] (unavailable)"); }
+                    catch (Exception ex)
+                    {
+                        // 驱动器可能被拔出 / 无权限：该行降级为不可用，但原因必须可见。
+                        sb.AppendLine($"  {drive.Name} [{drive.DriveType}] (unavailable: {ex.Message})");
+                    }
                 }
             }
             else
             {
                 sb.AppendLine("--- Mount Points ---\n  Root: /");
-                try { sb.AppendLine($"  Home: {Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}"); } catch { }
+                AppendFolder(sb, "Home", () => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             }
 
             sb.AppendLine("\n--- Special Folders ---");
-            try { sb.AppendLine($"  Desktop:    {Environment.GetFolderPath(Environment.SpecialFolder.Desktop)}"); } catch { }
-            try { sb.AppendLine($"  Documents:  {Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)}"); } catch { }
-            try { sb.AppendLine($"  Downloads:  {FileSystemHelper.GetDownloadsPath()}"); } catch { }
-            try { sb.AppendLine($"  Current:    {Environment.CurrentDirectory}"); } catch { }
+            AppendFolder(sb, "Desktop", () => Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
+            AppendFolder(sb, "Documents", () => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            AppendFolder(sb, "Downloads", FileSystemHelper.GetDownloadsPath);
+            AppendFolder(sb, "Current", () => Environment.CurrentDirectory);
 
             return sb.ToString();
+        }
+
+        /// <summary>特殊目录在受限环境里可能不可读：输出 (unavailable: 原因) 而不是静默省略。</summary>
+        private static void AppendFolder(StringBuilder sb, string label, Func<string> resolve)
+        {
+            try
+            {
+                sb.AppendLine($"  {label}:    {resolve()}");
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"  {label}:    (unavailable: {ex.Message})");
+            }
         }
     }
 }

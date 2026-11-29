@@ -70,10 +70,10 @@ public class GenerationSessionService
         if (!_sessions.TryGetValue(chatGuid, out var session) || !session.IsActive)
             return;
 
-        // 先让等待中的工具感知取消，否则它们会一直等着一个不会来的答案
-        CancelPendingInteractions(session, "generation_cancelled");
-
+        // 先取消令牌，再清理待回答交互：
+        // 顺序反过来会给"等待用户输入"的工具一个在取消生效前返回结果、把状态写进对话的窗口。
         session.Cancel();
+        CancelPendingInteractions(session, "generation_cancelled");
         var stopped = true;
         if (session.RunningTask != null)
         {
@@ -103,13 +103,7 @@ public class GenerationSessionService
 
         // 标记生成中的消息为已完成
         if (session.Chat != null)
-        {
-            foreach (var msg in session.Chat.Messages.Where(m => m.IsGenerating))
-            {
-                msg.GenerationState = MessageGenerationState.Completed;
-                session.Chat.SaveMessage(_messageStore, msg);
-            }
-        }
+            FinalizeInterruptedMessages(session.Chat, "generation_replaced");
     }
 
     /// <summary>
@@ -120,8 +114,10 @@ public class GenerationSessionService
         if (!_sessions.TryGetValue(chatGuid, out var session) || !session.IsActive)
             return;
 
-        CancelPendingInteractions(session, "generation_stopped");
+        // 与 CancelPreviousGenerationAsync 相同：取消令牌先于清理待回答交互，
+        // 避免工具在取消生效前把"已取消"当成正常结果写回对话。
         session.Cancel();
+        CancelPendingInteractions(session, "generation_stopped");
         var stopped = true;
         if (session.RunningTask != null)
         {
@@ -149,13 +145,7 @@ public class GenerationSessionService
             session.DisposeCts();
 
         if (session.Chat != null)
-        {
-            foreach (var msg in session.Chat.Messages.Where(m => m.IsGenerating))
-            {
-                msg.GenerationState = MessageGenerationState.Completed;
-                session.Chat.SaveMessage(_messageStore, msg);
-            }
-        }
+            FinalizeInterruptedMessages(session.Chat, "generation_stopped");
 
         session.NotifyStateChanged();
     }
@@ -308,14 +298,15 @@ public class GenerationSessionService
         catch (OperationCanceledException)
         {
             session.Phase = null;
+
+            // 取消同样要收尾本轮消息状态：停在本轮的 Generating / PostProcessing 会让
+            // 气泡一直显示"生成中"（状态随消息持久化），直到用户重开对话才被修复。
+            FinalizeInterruptedMessages(chat, "generation_cancelled");
         }
         catch (Exception ex)
         {
             session.Phase = null;
-            foreach (var msg in chat.Messages.Where(m => m.IsGenerating))
-            {
-                msg.GenerationState = MessageGenerationState.Completed;
-            }
+            FinalizeInterruptedMessages(chat, "generation_failed");
 
             _logger.LogError(ex.StackTrace);
 
@@ -337,6 +328,37 @@ public class GenerationSessionService
             session.NotifyStateChanged();
             session.NotifyGenerationCompleted();
         }
+    }
+
+    /// <summary>
+    /// 把本轮遗留的 Generating / Regenerating / PostProcessing 消息收尾为 Completed 并落库。
+    /// 取消与异常都必须走到这里：GenerationState 随消息持久化，残留状态会让气泡一直显示"生成中"，
+    /// 直到用户重开对话才被 <c>HealInterruptedMessageStates</c> 修复。重复调用是幂等的。
+    /// </summary>
+    private void FinalizeInterruptedMessages(Chat chat, string reason)
+    {
+        var stale = chat.Messages.Where(m => m.IsGenerating).ToList();
+        if (stale.Count == 0) return;
+
+        foreach (var msg in stale)
+        {
+            msg.GenerationState = MessageGenerationState.Completed;
+
+            // 收尾落库失败不能反过来吞掉/替换取消异常（会让一次"停止"变成错误弹窗），
+            // 但必须记录：内存里已 Completed，存储里可能仍是 Generating。
+            try
+            {
+                chat.SaveMessage(_messageStore, msg);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "[GenerationSessionService] 收尾消息 {MessageId} 落库失败（{Reason}）。", msg.Id, reason);
+            }
+        }
+
+        _logger.LogInformation(
+            "[GenerationSessionService] 已收尾 {Count} 条未完成消息（{Reason}）。", stale.Count, reason);
     }
 
     private Agent ReloadAgent(Agent agent)

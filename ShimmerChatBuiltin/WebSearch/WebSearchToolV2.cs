@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
@@ -8,15 +7,20 @@ namespace ShimmerChatBuiltin.WebSearch
     /// <summary>
     /// 联网搜索工具。搜索参数（条数 / 是否取正文 / 截断长度）统一来自设置面板中的全局配置，
     /// 节点只覆盖"用哪个提供方"。
-    /// 供 ToolManager 直接勾选使用，也由 <see cref="WebSearchToolSetNode"/> 实例化。
+    /// <para>
+    /// 实现 <see cref="IToolV3"/>：取消令牌一路传到提供方的 HTTP 请求，
+    /// 用户停止生成时请求会被真正取消，而不是转成一条"搜索失败"的工具结果。
+    /// 预期内的失败（参数、配置、服务方错误）返回结构化 <see cref="ToolResult.Fail"/>。
+    /// </para>
     /// </summary>
-    public sealed class WebSearchToolV2 : IAutoCreateToolV2
+    public sealed class WebSearchToolV2 : IAutoCreateToolV2, IToolV3
     {
         /// <summary>模型单次调用可请求的结果条数上限</summary>
         private const int MaxResultsCap = WebSearchConfigManager.MaxMaxResults;
 
         private readonly IKVDataService _kvData;
         private readonly WebSearchProviderKind _providerOverride;
+        private readonly Func<WebSearchConfig, WebSearchProviderKind, WebSearchProviderResolution> _resolveProvider;
 
         public static string NameKey => "tool.web_search";
         public static string DescriptionKey => "tool.web_search.desc";
@@ -26,9 +30,20 @@ namespace ShimmerChatBuiltin.WebSearch
             new WebSearchToolV2(env.KVData, WebSearchProviderKind.FromSettings);
 
         public WebSearchToolV2(IKVDataService kvData, WebSearchProviderKind providerOverride)
+            : this(kvData, providerOverride,
+                static (config, kind) => WebSearchProviderFactory.Resolve(config, kind))
+        {
+        }
+
+        /// <summary>测试接缝：允许注入提供方解析（避免真实 HTTP）。</summary>
+        internal WebSearchToolV2(
+            IKVDataService kvData,
+            WebSearchProviderKind providerOverride,
+            Func<WebSearchConfig, WebSearchProviderKind, WebSearchProviderResolution> resolveProvider)
         {
             _kvData = kvData;
             _providerOverride = providerOverride;
+            _resolveProvider = resolveProvider;
         }
 
         public Tool GetDefinition() => new()
@@ -54,28 +69,29 @@ namespace ShimmerChatBuiltin.WebSearch
             ]
         };
 
-        public async Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            SearchInput arguments;
-            try
-            {
-                arguments = JsonConvert.DeserializeObject<SearchInput>(input ?? "");
-            }
-            catch (JsonException ex)
-            {
-                return $"Error: invalid arguments JSON: {ex.Message}";
-            }
+            ct.ThrowIfCancellationRequested();
+
+            if (!context.TryGetArguments<SearchInput>(out var arguments, out var argumentError) ||
+                arguments == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
 
             if (string.IsNullOrWhiteSpace(arguments.query))
-                return "Error: 'query' parameter is required.";
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'query' is required.");
 
             var (config, configError) = WebSearchConfigManager.Load(_kvData);
             if (config == null)
-                return $"Error: web search configuration is invalid: {configError}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    "Web search configuration is invalid.",
+                    configError);
 
-            var resolution = WebSearchProviderFactory.Resolve(config, _providerOverride);
+            var resolution = _resolveProvider(config, _providerOverride);
             if (resolution.Provider == null)
-                return $"Error: {WebSearchProviderFactory.DescribeResolutionError(resolution)}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    WebSearchProviderFactory.DescribeResolutionError(resolution));
 
             var maxResults = arguments.max_results is > 0
                 ? Math.Min(arguments.max_results.Value, MaxResultsCap)
@@ -91,18 +107,21 @@ namespace ShimmerChatBuiltin.WebSearch
                 Country = string.IsNullOrWhiteSpace(config.Country) ? null : config.Country.Trim()
             };
 
-            var response = await resolution.Provider.SearchAsync(query, CancellationToken.None);
+            var response = await resolution.Provider.SearchAsync(query, ct);
             if (!response.Success)
-                return $"Error: {response.Error}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ServiceError,
+                    $"Web search failed: {response.Error}",
+                    response.ErrorDetails);
 
             if (response.Results.Count == 0)
-                return $"No web search results found for \"{query.Query}\".";
+                return ToolResult.Ok($"No web search results found for \"{query.Query}\".");
 
-            return WebSearchFormatter.FormatResults(
-                response, query.Query, resolution.Provider.DisplayName, config.MaxContentChars);
+            return ToolResult.Ok(WebSearchFormatter.FormatResults(
+                response, query.Query, resolution.Provider.DisplayName, config.MaxContentChars));
         }
 
-        private struct SearchInput
+        private sealed class SearchInput
         {
             public string? query { get; set; }
             public int? max_results { get; set; }
@@ -112,11 +131,13 @@ namespace ShimmerChatBuiltin.WebSearch
     /// <summary>
     /// 网页抓取工具：把单个 URL 的正文取回来（走提供方的抓取接口，不由本进程直接访问目标站点）。
     /// 只有支持抓取的提供方才会被加入工具列表，见 <see cref="WebSearchProviderCatalog"/>。
+    /// 实现 <see cref="IToolV3"/>，取消令牌直达提供方的 HTTP 请求。
     /// </summary>
-    public sealed class WebFetchToolV2 : IAutoCreateToolV2
+    public sealed class WebFetchToolV2 : IAutoCreateToolV2, IToolV3
     {
         private readonly IKVDataService _kvData;
         private readonly WebSearchProviderKind _providerOverride;
+        private readonly Func<WebSearchConfig, WebSearchProviderKind, WebSearchProviderResolution> _resolveProvider;
 
         public static string NameKey => "tool.web_fetch";
         public static string DescriptionKey => "tool.web_fetch.desc";
@@ -126,9 +147,20 @@ namespace ShimmerChatBuiltin.WebSearch
             new WebFetchToolV2(env.KVData, WebSearchProviderKind.FromSettings);
 
         public WebFetchToolV2(IKVDataService kvData, WebSearchProviderKind providerOverride)
+            : this(kvData, providerOverride,
+                static (config, kind) => WebSearchProviderFactory.Resolve(config, kind))
+        {
+        }
+
+        /// <summary>测试接缝：允许注入提供方解析（避免真实 HTTP）。</summary>
+        internal WebFetchToolV2(
+            IKVDataService kvData,
+            WebSearchProviderKind providerOverride,
+            Func<WebSearchConfig, WebSearchProviderKind, WebSearchProviderResolution> resolveProvider)
         {
             _kvData = kvData;
             _providerOverride = providerOverride;
+            _resolveProvider = resolveProvider;
         }
 
         public Tool GetDefinition() => new()
@@ -148,44 +180,50 @@ namespace ShimmerChatBuiltin.WebSearch
             ]
         };
 
-        public async Task<string> ExecuteAsync(string input)
+        public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            FetchInput arguments;
-            try
-            {
-                arguments = JsonConvert.DeserializeObject<FetchInput>(input ?? "");
-            }
-            catch (JsonException ex)
-            {
-                return $"Error: invalid arguments JSON: {ex.Message}";
-            }
+            ct.ThrowIfCancellationRequested();
+
+            if (!context.TryGetArguments<FetchInput>(out var arguments, out var argumentError) ||
+                arguments == null)
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
 
             if (string.IsNullOrWhiteSpace(arguments.url))
-                return "Error: 'url' parameter is required.";
+                return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'url' is required.");
 
             var url = arguments.url.Trim();
             if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) ||
                 (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
             {
-                return $"Error: 'url' must be an absolute http(s) URL, got '{url}'.";
+                return ToolResult.Fail(
+                    ToolErrorCodes.InvalidArguments,
+                    $"'url' must be an absolute http(s) URL, got '{url}'.");
             }
 
             var (config, configError) = WebSearchConfigManager.Load(_kvData);
             if (config == null)
-                return $"Error: web search configuration is invalid: {configError}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    "Web search configuration is invalid.",
+                    configError);
 
-            var resolution = WebSearchProviderFactory.Resolve(config, _providerOverride);
+            var resolution = _resolveProvider(config, _providerOverride);
             if (resolution.Provider == null)
-                return $"Error: {WebSearchProviderFactory.DescribeResolutionError(resolution)}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ConfigInvalid,
+                    WebSearchProviderFactory.DescribeResolutionError(resolution));
 
-            var response = await resolution.Provider.FetchAsync(url, CancellationToken.None);
+            var response = await resolution.Provider.FetchAsync(url, ct);
             if (!response.Success)
-                return $"Error: {response.Error}";
+                return ToolResult.Fail(
+                    ToolErrorCodes.ServiceError,
+                    $"Web fetch failed: {response.Error}",
+                    response.ErrorDetails);
 
-            return WebSearchFormatter.FormatFetch(response, config.MaxFetchChars);
+            return ToolResult.Ok(WebSearchFormatter.FormatFetch(response, config.MaxFetchChars));
         }
 
-        private struct FetchInput
+        private sealed class FetchInput
         {
             public string? url { get; set; }
         }

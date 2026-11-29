@@ -18,6 +18,22 @@
 
 `read_file` 对超过 500 KiB 的文本只返回前 500 KiB，并在结果里注明；`read_image` 的大小上限见第 3 节。
 
+所有文件系统工具都实现 `IToolV3`：参数类型化、返回结构化 `ToolResult`、响应本轮取消令牌。
+文本读写走异步 IO（`File.ReadAllBytesAsync` / `File.WriteAllTextAsync`），读取与大目录枚举在用户停止时
+会抛出 `OperationCanceledException`，由执行节点中止本轮，不写伪造的工具结果。
+
+### 文本工具的失败码
+
+| 场景 | 错误码 |
+|------|--------|
+| 缺 `path` / `content`、路径非法、父目录不存在、`old_string` 不在文件里、文件是二进制、`encoding` 不在支持列表 | `TOOL_INVALID_ARGUMENTS` |
+| 全局或节点访问范围拒绝 | `TOOL_ACCESS_DENIED` |
+| 文件 / 目录不存在 | `TOOL_TARGET_NOT_FOUND` |
+| 读取或写入 I/O 失败 | `TOOL_SERVICE_ERROR` |
+
+`write_file` 的 `encoding` 只接受 `utf-8`、`utf-8-bom`、`utf-16-le`、`utf-16-be`（不区分大小写）；
+未知取值返回 `TOOL_INVALID_ARGUMENTS`，不会静默按 utf-8 写入。
+
 ---
 
 ## 2. 路径访问范围
@@ -79,7 +95,8 @@ The image is attached to this tool result so you can see it.
 
 | 场景 | 错误码 |
 |------|--------|
-| 缺 `path`、路径非法、文件不存在、路径是目录、空文件、超出大小上限、格式不支持、非法 `image_processing` 取值 | `TOOL_INVALID_ARGUMENTS` |
+| 缺 `path`、路径非法、路径是目录、空文件、超出大小上限、格式不支持、非法 `image_processing` 取值 | `TOOL_INVALID_ARGUMENTS` |
+| 文件不存在 | `TOOL_TARGET_NOT_FOUND` |
 | 全局/节点访问范围拒绝 | `TOOL_ACCESS_DENIED` |
 | 文件读取 I/O 失败 | `TOOL_SERVICE_ERROR` |
 | 会话没有图像存储 | `TOOL_CONFIG_INVALID` |
@@ -105,10 +122,15 @@ The image is attached to this tool result so you can see it.
 | 文件 | 职责 |
 |------|------|
 | `ShimmerChatBuiltin/FileSystem/FileSystemImageReadToolV2.cs` | `read_image` 工具与结构化结果 |
+| `ShimmerChatBuiltin/FileSystem/FileSystemReadToolV2.cs` | `read_file`（异步读取 + 取消） |
+| `ShimmerChatBuiltin/FileSystem/FileSystemWriteToolV2.cs` | `write_file`（编码校验 + 异步写入） |
+| `ShimmerChatBuiltin/FileSystem/FileSystemEditToolV2.cs` | `edit_file`（异步读写 + 替换） |
+| `ShimmerChatBuiltin/FileSystem/FileSystemBrowseToolV2.cs` | `browse_directory`（可取消的目录枚举） |
+| `ShimmerChatBuiltin/FileSystem/FileSystemOverviewToolV2.cs` | `file_system_overview` |
 | `ShimmerChatBuiltin/FileSystem/FileSystemConfig.cs` | 全局路径规则与 KV 读写 |
 | `ShimmerChatBuiltin/ToolManage/FileSystemToolSetNode.cs` | 工具勾选与节点级作用域包装 |
 | `ShimmerChatBuiltin/FileSystem/FileSystemPanel.razor` | 全局 AllowList / BanList 设置面板 |
 | `ShimmerChatLib/ImageAttachmentRules.cs` | 支持格式与大小上限的唯一来源 |
 | `ShimmerChatLib/ImageMimeDetector.cs` | 图像文件头识别与声明 MIME 校验的唯一来源 |
-| `ShimmerChatLib/Generation/ToolResult.cs` | `ToolResult.Images` 与工具错误码 |
-| `ShimmerChatBuiltin.Tests/FileSystem/*` | 图像读取、格式识别、节点作用域测试 |
+| `ShimmerChatLib/Generation/ToolResult.cs` | `ToolResult`、`ToolResult.Images` 与工具错误码 |
+| `ShimmerChatBuiltin.Tests/FileSystem/*` | 图像读取、格式识别、节点作用域、文本工具取消与失败码 |

@@ -383,6 +383,11 @@ namespace ShimmerChat.Singletons
                         },
                         ct, _overrides);
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    // 取消不是"后处理失败"：继续向上抛，避免把已取消的一轮当成正常响应提交。
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     _manager._logger.LogError(ex,
