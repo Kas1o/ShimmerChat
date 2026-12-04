@@ -1,4 +1,5 @@
 using SharperLLM.FunctionCalling;
+using SharperLLM.Util;
 using ShimmerChatBuiltin.CodeAct;
 using ShimmerChatBuiltin.Tests.ImageGeneration;
 using ShimmerChatLib;
@@ -44,6 +45,27 @@ public class CodeActToolTests
         };
     }
 
+    /// <summary>
+    /// 本轮的瞬态环境：脚本通过 Fragments / SharedState / Api 读取的执行上下文。
+    /// </summary>
+    private static TransientEnv CreateTransient()
+    {
+        var transient = new TransientEnv();
+        transient.Fragments.Add(new ContextSegment
+        {
+            Message = new ChatMessage { Content = "system prompt" },
+            From = PromptBuilder.From.system
+        });
+        transient.SharedState["nickname"] = "Ada";
+        transient.API = new APISetting
+        {
+            ChatClient = new Mock<SharperLLM.API.IChatCompletionClient>().Object,
+            SupportsStreaming = true,
+            SupportsToolCalling = true
+        };
+        return transient;
+    }
+
     private static StubToolV3 Stub(string name,
         Func<ToolInvocationContext, CancellationToken, Task<ToolResult>> handler)
         => new(name, handler);
@@ -51,7 +73,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_RunsScript_AndReturnsLastExpression()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(Args("var x = 40; x + 2"), CancellationToken.None);
 
@@ -63,7 +85,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_PrintOutput_IsAppendedAfterReturnValue()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(Args("""Print("hello"); 7"""), CancellationToken.None);
 
@@ -83,7 +105,7 @@ public class CodeActToolTests
             return Task.FromResult(ToolResult.Ok("echo:ok"));
         });
 
-        var tool = new CodeActToolV2([echo], CreateEnv());
+        var tool = new CodeActToolV2([echo], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""await CallAsync("echo", new { message = "hi" })"""), CancellationToken.None);
@@ -104,7 +126,7 @@ public class CodeActToolTests
         var broken = Stub("broken", (_, _) =>
             Task.FromResult(ToolResult.Fail(ToolErrorCodes.InvalidArguments, "missing 'query'")));
 
-        var tool = new CodeActToolV2([broken], CreateEnv());
+        var tool = new CodeActToolV2([broken], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""await CallAsync("broken")"""), CancellationToken.None);
@@ -120,7 +142,7 @@ public class CodeActToolTests
         var broken = Stub("broken", (_, _) =>
             Task.FromResult(ToolResult.Fail(ToolErrorCodes.ServiceError, "provider down")));
 
-        var tool = new CodeActToolV2([broken], CreateEnv());
+        var tool = new CodeActToolV2([broken], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""
@@ -139,7 +161,7 @@ public class CodeActToolTests
         var imageTool = Stub("read_image", (_, _) => Task.FromResult(
             ToolResult.Ok("image attached", [MessageImage.FromFile("a.png", "image/png")])));
 
-        var tool = new CodeActToolV2([imageTool], CreateEnv());
+        var tool = new CodeActToolV2([imageTool], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""await CallAsync("read_image")"""), CancellationToken.None);
@@ -155,7 +177,7 @@ public class CodeActToolTests
             ToolResult.Ok("image attached", [MessageImage.FromFile("a.png", "image/png")])));
         var attachments = new FakeImageAttachmentService();
 
-        var tool = new CodeActToolV2([imageTool], CreateEnv(attachments));
+        var tool = new CodeActToolV2([imageTool], CreateEnv(attachments), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""
@@ -178,7 +200,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_ImagesAddSingleImage_BuildsInlineDataUrl()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""
@@ -200,7 +222,7 @@ public class CodeActToolTests
         var drawTool = Stub("generate_image", (_, _) => Task.FromResult(
             ToolResult.Ok("generated", [MessageImage.FromFile("b.png", "image/png")])));
 
-        var tool = new CodeActToolV2([readTool, drawTool], CreateEnv(new FakeImageAttachmentService()));
+        var tool = new CodeActToolV2([readTool, drawTool], CreateEnv(new FakeImageAttachmentService()), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""
@@ -223,7 +245,7 @@ public class CodeActToolTests
         var imageTool = Stub("read_image", (_, _) => Task.FromResult(
             ToolResult.Ok("image attached", [MessageImage.FromFile("a.png", "image/png")])));
 
-        var tool = new CodeActToolV2([imageTool], CreateEnv(), imageOutputEnabled: false);
+        var tool = new CodeActToolV2([imageTool], CreateEnv(), new TransientEnv(), imageOutputEnabled: false);
 
         var toolImagesStillVisible = await tool.ExecuteAsync(
             Args("""
@@ -258,7 +280,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_ImagesContainer_RejectsMoreThanTheLimit()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""
@@ -277,7 +299,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_ImagesAddStoredImageWithoutStorage_FailsExplicitly()
     {
-        var tool = new CodeActToolV2([], CreateEnv(images: null));
+        var tool = new CodeActToolV2([], CreateEnv(images: null), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""Images.Add(MessageImage.FromFile("missing.png", "image/png"))"""),
@@ -292,7 +314,7 @@ public class CodeActToolTests
     public async Task Execute_AddImage_SavesImageAndReturnsDisplayUrl()
     {
         var images = new FakeImageAttachmentService();
-        var tool = new CodeActToolV2([], CreateEnv(images));
+        var tool = new CodeActToolV2([], CreateEnv(images), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""
@@ -317,7 +339,7 @@ public class CodeActToolTests
         {
             UploadProcessing = new ImageProcessingOptions { PixelBudget = 1024L * 1024 }
         };
-        var tool = new CodeActToolV2([], CreateEnv(images));
+        var tool = new CodeActToolV2([], CreateEnv(images), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""await AddImageAsync(Convert.FromBase64String("{{OnePixelPngBase64Header}}"), "image/png")"""),
@@ -333,7 +355,7 @@ public class CodeActToolTests
     {
         // 全局为原图模式（默认）时跟随为 null：行为与旧版完全一致
         var images = new FakeImageAttachmentService();
-        var tool = new CodeActToolV2([], CreateEnv(images));
+        var tool = new CodeActToolV2([], CreateEnv(images), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""await AddImageAsync(Convert.FromBase64String("{{OnePixelPngBase64Header}}"), "image/png")"""),
@@ -346,7 +368,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_AddImageWithoutStorage_FailsExplicitly()
     {
-        var tool = new CodeActToolV2([], CreateEnv(images: null));
+        var tool = new CodeActToolV2([], CreateEnv(images: null), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args($$"""await AddImageAsync(Convert.FromBase64String("{{OnePixelPngBase64Header}}"), "image/png")"""),
@@ -359,7 +381,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_CompilationError_IsReportedWithDiagnostics()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(Args("var x = ;"), CancellationToken.None);
 
@@ -372,7 +394,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_RuntimeException_IsReportedAsCodeExecutionError()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""throw new InvalidOperationException("boom");"""), CancellationToken.None);
@@ -388,7 +410,7 @@ public class CodeActToolTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => tool.ExecuteAsync(Args("1 + 1"), cts.Token));
@@ -397,7 +419,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_UnawaitedTaskReturnValue_IsUnwrapped()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(Args("Task.FromResult(5)"), CancellationToken.None);
 
@@ -408,7 +430,7 @@ public class CodeActToolTests
     [Fact]
     public async Task Execute_UsingParameter_AddsExtraImports()
     {
-        var tool = new CodeActToolV2([], CreateEnv());
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""Regex.IsMatch("abc", "^a")""", "System.Text.RegularExpressions"),
@@ -422,7 +444,7 @@ public class CodeActToolTests
     public async Task Execute_UnknownTool_ListsAvailableTools()
     {
         var echo = Stub("echo", (_, _) => Task.FromResult(ToolResult.Ok("ok")));
-        var tool = new CodeActToolV2([echo], CreateEnv());
+        var tool = new CodeActToolV2([echo], CreateEnv(), new TransientEnv());
 
         var result = await tool.ExecuteAsync(
             Args("""await CallAsync("missing")"""), CancellationToken.None);
@@ -436,13 +458,15 @@ public class CodeActToolTests
     public void GetDefinition_AdvertisesScriptApiAndAvailableTools()
     {
         var echo = Stub("echo", (_, _) => Task.FromResult(ToolResult.Ok("ok")));
-        var tool = new CodeActToolV2([echo], CreateEnv());
+        var tool = new CodeActToolV2([echo], CreateEnv(), new TransientEnv());
 
         var definition = tool.GetDefinition();
 
         definition.name.Should().Be("codeact_csharp");
         definition.description.Should().Contain("CallAsync");
         definition.description.Should().Contain("AddImageAsync");
+        definition.description.Should().Contain("Fragments");
+        definition.description.Should().Contain("SharedState");
         definition.description.Should().Contain("echo");
         definition.parameters.Should().NotBeNull();
         definition.parameters!.Select(p => p.parameter.name)
@@ -454,7 +478,7 @@ public class CodeActToolTests
     {
         var env = CreateEnv();
         var tools = new List<IToolV2>();
-        var tool = new CodeActToolV2(tools, env);
+        var tool = new CodeActToolV2(tools, env, new TransientEnv());
 
         tools.Add(Stub("later_tool", (_, _) => Task.FromResult(ToolResult.Ok("late"))));
 
@@ -462,6 +486,62 @@ public class CodeActToolTests
 
         result.Status.Should().Be(ToolResultStatus.Completed);
         result.Content.Should().Contain("later_tool");
+    }
+
+    [Fact]
+    public async Task Execute_ExposesRoundExecutionContext()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), CreateTransient());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                Fragments.Count + "|" + Fragments[0].Message.Content + "|" + Fragments[0].From + "|"
+                    + SharedState["nickname"] + "|" + Api?.SupportsToolCalling
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Be("1|system prompt|system|Ada|True");
+    }
+
+    [Fact]
+    public async Task Execute_ExecutionContextIsReadAtExecutionTime()
+    {
+        var transient = CreateTransient();
+        var tool = new CodeActToolV2([], CreateEnv(), transient);
+
+        // 前生成管线在工具创建之后仍会继续改上下文（后续节点加片段、替换 SharedState、
+        // 选 API）。脚本必须看到最终状态，而不是创建工具那一刻的快照。
+        transient.Fragments.Add(new ContextSegment
+        {
+            Message = new ChatMessage { Content = "late fragment" },
+            From = PromptBuilder.From.user
+        });
+        transient.SharedState = new Dictionary<string, object> { ["nickname"] = "Grace" };
+        transient.API = null;
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                Fragments.Count + "|" + Fragments[1].Message.Content + "|" + SharedState["nickname"]
+                    + "|" + (Api == null)
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Be("2|late fragment|Grace|True");
+    }
+
+    [Fact]
+    public async Task Execute_SharedStateIsReadOnly()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), CreateTransient());
+
+        var result = await tool.ExecuteAsync(
+            Args("""SharedState["nickname"] = "changed"; 1"""), CancellationToken.None);
+
+        // 上下文只读：写管线状态应在编译期被拒绝，而不是运行期偷偷改掉本轮状态。
+        result.Status.Should().Be(ToolResultStatus.Failed);
+        result.ErrorCode.Should().Be(ToolErrorCodes.CodeCompilationError);
     }
 
     private sealed class StubToolV3 : IToolV3

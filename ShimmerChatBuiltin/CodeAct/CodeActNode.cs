@@ -7,8 +7,9 @@ namespace ShimmerChatBuiltin.CodeAct
     /// <para>
     /// 必须通过本节点而不是通用工具节点创建工具：CodeAct 需要的是
     /// <c>TransientEnv.Tools</c> 的活列表引用（执行时枚举，才能看到同一轮里
-    /// 本节点之后添加的工具），而 <c>IAutoCreateToolV2.Create(PersistentEnv)</c>
-    /// 拿不到瞬态环境。
+    /// 本节点之后添加的工具），以及本轮的 <see cref="TransientEnv"/>
+    /// （脚本通过 Fragments / SharedState / Api 读取执行上下文）。
+    /// 而 <c>IAutoCreateToolV2.Create(PersistentEnv)</c> 两样都拿不到。
     /// </para>
     /// </summary>
     [NodeInfo("node.codeact",
@@ -40,9 +41,12 @@ namespace ShimmerChatBuiltin.CodeAct
 
             // 传入的是活列表引用，不是快照：执行脚本时才枚举工具，
             // 因此同一轮里稍后添加的工具也能被脚本调用。
+            // TransientEnv 同理：脚本执行时再读，才能看到本节点之后构建的片段、
+            // SharedState 与 API 选择。
             context.Env.Transient.Tools.Add(new CodeActToolV2(
                 context.Env.Transient.Tools,
                 context.Env.Persistent,
+                context.Env.Transient,
                 EnableImageOutput));
 
             return Task.FromResult(NodeResult.SuccessResult());

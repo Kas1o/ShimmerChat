@@ -15,8 +15,9 @@ namespace ShimmerChatBuiltin.CodeAct
     /// 旧工具保持原行为，本工具把“执行代码”升级为“在代码里组合调用本轮所有工具”。
     /// <para>
     /// 工具实例由 <see cref="CodeActNode"/> 创建，持有本轮 <c>TransientEnv.Tools</c> 的
-    /// <b>活列表引用</b>：执行时枚举，因此同一条前生成管线里后添加的工具也可见。
-    /// 不实现 <see cref="IAutoCreateToolV2"/>——通用工具节点无法拿到本轮工具列表，
+    /// <b>活列表引用</b>：执行时枚举，因此同一条前生成管线里后添加的工具也可见；
+    /// 同时持有本轮 <see cref="TransientEnv"/>，脚本可读取已构建的执行上下文。
+    /// 不实现 <see cref="IAutoCreateToolV2"/>——通用工具节点拿不到本轮环境，
     /// 让它出现在工具预设里只会得到一个无法工作的工具。
     /// </para>
     /// <para>
@@ -48,20 +49,28 @@ namespace ShimmerChatBuiltin.CodeAct
             "ShimmerChatLib",
             "ShimmerChatLib.Generation",
             "ShimmerChatLib.Interface",
+            "SharperLLM.Util",
             "ShimmerChatBuiltin.CodeAct"
         ];
 
         private readonly IReadOnlyList<IToolV2> _availableTools;
         private readonly PersistentEnv _env;
+        private readonly TransientEnv _transient;
         private readonly bool _imageOutputEnabled;
 
+        /// <param name="transient">
+        /// 本轮的 <see cref="TransientEnv"/>，脚本通过 Fragments / SharedState / Api 读取。
+        /// 传活引用：脚本执行时再取，才能看到 CodeAct 节点之后构建的上下文。
+        /// </param>
         public CodeActToolV2(
             IReadOnlyList<IToolV2> availableTools,
             PersistentEnv env,
+            TransientEnv transient,
             bool imageOutputEnabled = true)
         {
             _availableTools = availableTools;
             _env = env;
+            _transient = transient;
             _imageOutputEnabled = imageOutputEnabled;
         }
 
@@ -89,7 +98,10 @@ namespace ShimmerChatBuiltin.CodeAct
                         : "- Image output is disabled for this tool: Images.Add(...) and AddImageAsync(...) throw.\n") +
                     "- Ct is this round's cancellation token; pass it to async calls and call Ct.ThrowIfCancellationRequested() " +
                     "inside long loops (cancellation of synchronous user code cannot be forced by the host).\n" +
-                    "- Env, Chat, Agent and KVData expose the current session. Print(value) appends a line to the tool output.\n" +
+                    "- Env, Chat, Agent and KVData expose the current session. Fragments, SharedState and Api expose this " +
+                    "round's already-built execution context: the context segments (Message / From / Metadata), the node " +
+                    "shared state and the selected API setting (Api is null when no APISelectNode ran). Print(value) appends " +
+                    "a line to the tool output.\n" +
                     "The value of the last expression is returned to you; stdout printed via Print is appended after it.\n" +
                     $"Available tools: {available}",
                 parameters =
@@ -107,7 +119,8 @@ namespace ShimmerChatBuiltin.CodeAct
                         type = ParameterType.String,
                         description = "Optional comma-separated namespaces added to the default imports " +
                                       "(System, System.IO, System.Linq, System.Text, System.Threading, " +
-                                      "System.Threading.Tasks, Newtonsoft.Json, ShimmerChatLib and ShimmerChatLib.Generation)."
+                                      "System.Threading.Tasks, Newtonsoft.Json, ShimmerChatLib, ShimmerChatLib.Generation, " +
+                                      "ShimmerChatLib.Interface and SharperLLM.Util)."
                     }, false)
                 ]
             };
@@ -164,6 +177,7 @@ namespace ShimmerChatBuiltin.CodeAct
                 var globals = new CodeActGlobals(
                     _env,
                     _availableTools,
+                    _transient,
                     _imageOutputEnabled,
                     ct,
                     context.ToolCallId,
@@ -295,6 +309,10 @@ namespace ShimmerChatBuiltin.CodeAct
                 typeof(JsonConvert).Assembly,
                 typeof(ToolResult).Assembly,
                 typeof(CodeActGlobals).Assembly,
+
+                // 脚本要读 Fragments 里的 ChatMessage / PromptBuilder.From，
+                // 因此 SharperLLM.Util 既进默认导入，也必须有对应的元数据引用。
+                typeof(SharperLLM.Util.ChatMessage).Assembly,
 
                 // 常用 BCL 程序集：ScriptOptions.Default 不保证包含它们，
                 // 缺引用时脚本会得到“找不到类型”的编译错误。

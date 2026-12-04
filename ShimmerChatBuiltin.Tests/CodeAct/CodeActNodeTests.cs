@@ -1,3 +1,5 @@
+using SharperLLM.FunctionCalling;
+using SharperLLM.Util;
 using ShimmerChatBuiltin.CodeAct;
 using ShimmerChatBuiltin.Tests.Generation.Nodes;
 
@@ -60,5 +62,33 @@ public class CodeActNodeTests : NodeTestBase
 
         call.Status.Should().Be(ToolResultStatus.Failed);
         call.ErrorCode.Should().Be(ToolErrorCodes.ImageOutputDisabled);
+    }
+
+    [Fact]
+    public async Task Execute_PassesLiveRoundContext_ToTheScript()
+    {
+        var context = CreateContext();
+        (await new CodeActNode().ExecuteAsync(context)).Success.Should().BeTrue();
+
+        // 本节点之后的前生成节点仍会构建上下文；脚本执行时必须读到最终状态。
+        context.Env.Transient.Fragments.Add(new ContextSegment
+        {
+            Message = new ChatMessage { Content = "late fragment" },
+            From = PromptBuilder.From.system
+        });
+        context.Env.Transient.SharedState["round"] = 3;
+
+        var tool = context.Env.Transient.Tools.OfType<CodeActToolV2>().Single();
+
+        var call = await tool.ExecuteAsync(new ToolInvocationContext
+        {
+            ToolCallId = "call",
+            ToolName = CodeActToolV2.ToolName,
+            ArgumentsJson = """{"code":"Fragments[0].Message.Content + \"|\" + SharedState[\"round\"]"}""",
+            RoundIndex = 0
+        }, CancellationToken.None);
+
+        call.Status.Should().Be(ToolResultStatus.Completed);
+        call.Content.Should().Be("late fragment|3");
     }
 }

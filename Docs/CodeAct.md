@@ -13,15 +13,17 @@ CodeAct 把“调用一个工具”升级为“写一段 C# 代码来组合调�
 
 ## 1. 为什么需要专用节点
 
-CodeAct 需要拿到**本轮生成环境**的 `TransientEnv.Tools`，而不是 `PersistentEnv` 里的工具目录。
+CodeAct 需要拿到**本轮生成环境** `TransientEnv`，而不是 `PersistentEnv` 里的持久数据：
+工具列表（`TransientEnv.Tools`）、已构建的上下文片段（`Fragments`）、节点间共享状态
+（`SharedState`）与 API 选择（`API`）都只存在于瞬态环境。
 `IAutoCreateToolV2.Create(PersistentEnv)` 在构造期看不到瞬态环境，因此 CodeAct 不实现该接口，
 也不能通过“实例化工具 / 工具预设”节点加载。请使用 `CodeActNode`。
 
-节点传入的是 `Transient.Tools` 的**活列表引用**，脚本在真正执行时才枚举工具，因此：
+节点传入的是 `Transient.Tools` 的**活列表引用**与 `TransientEnv` 本身，脚本在真正执行时才读取，因此：
 
 - 节点放在前生成树的任意位置都可以；
-- 同一轮里在 CodeAct 节点**之后**添加的工具，脚本同样能调用；
-- 下一轮重建环境后会创建新的 CodeAct 工具实例，看到的是新一轮的工具。
+- 同一轮里在 CodeAct 节点**之后**添加的工具、片段与共享状态，脚本同样能看到；
+- 下一轮重建环境后会创建新的 CodeAct 工具实例，看到的是新一轮的工具与上下文。
 
 CodeAct 工具自身不会出现在脚本的 `Tools` 列表里，避免脚本递归调用自己。
 
@@ -37,6 +39,9 @@ CodeAct 工具自身不会出现在脚本的 `Tools` 列表里，避免脚本递
 | `Task<ToolResult> CallToolAsync(string toolName, object? arguments = null)` | 同上，但返回完整 `ToolResult`（`Status` / `ErrorCode` / `Content`），失败不抛异常。 |
 | `IReadOnlyList<string> Tools` | 本轮可调用的工具名（去重，不含 CodeAct 自身）。 |
 | `string GetToolInfo(string toolName)` | 查看工具的名称、描述与参数声明。 |
+| `IReadOnlyList<ContextSegment> Fragments` | 本轮已构建的上下文片段（见 2.1）。 |
+| `IReadOnlyDictionary<string, object> SharedState` | 本轮节点间共享状态的只读视图（见 2.1）。 |
+| `APISetting? Api` | 本轮选定的 API 设置；`APISelectNode` 之前为 `null`（见 2.1）。 |
 | `CodeActImageBag Images` | **返回图像容器**。被调用工具的图像不会自动进入结果，需要显式 `Images.Add(result)` / `Images.Add(result.Images)` / `Images.Add(image)`；只有容器里的图像才会回传。 |
 | `Task<string> AddImageAsync(string path, string? mimeType = null)` | 读取本地图像、落盘后放入 `Images` 容器，返回显示 URL。 |
 | `Task<string> AddImageAsync(byte[] content, string mimeType)` | 保存内存中的图像并放入 `Images` 容器，返回显示 URL。 |
@@ -59,9 +64,44 @@ CodeAct 工具自身不会出现在脚本的 `Tools` 列表里，避免脚本递
 - `Print` 的内容追加在返回值之后，以 `[stdout]` 标记；
 - 结果文本超过 64,000 字符时显式截断并标注总长度。
 
+### 2.1 本轮执行上下文
+
+`Fragments` / `SharedState` / `Api` 让脚本看到“模型这一轮实际会拿到什么”，
+用于按已构建的上下文做条件分支、摘要或自检，而不是靠工具再读一遍数据库。
+
+| 成员 | 来源 | 语义 |
+|------|------|------|
+| `Fragments` | `TransientEnv.Fragments` | 已按前生成树顺序构建的上下文片段（`Message` / `From` / `Metadata`）。脚本执行时管线已走完，因此这就是最终上下文，包含 CodeAct 节点之后添加的片段。 |
+| `SharedState` | `TransientEnv.SharedState` | 节点间共享状态，**只读**。续写等场景会整体替换字典，因此每次访问都重新取，不会读到过期引用。需要持久化数据请用 `KVData`。 |
+| `Api` | `TransientEnv.API` | 本轮选定的 API 设置；`APISelectNode` 之前为 `null`，脚本应显式处理。 |
+
+设计约束：
+
+- **活引用，不是快照**：构造函数保存 `TransientEnv` 引用，属性在脚本执行时读取。
+  若改成构造期快照，节点顺序稍后变化就会让脚本看到过期上下文；
+- **只读视图**：类型是 `IReadOnlyList` / `IReadOnlyDictionary`，脚本改写 `SharedState` 会得到
+  `TOOL_CODE_COMPILATION_ERROR`。要影响本轮后续节点请用 `SetValueNode` 等节点，而不是脚本；
+- **不做空上下文降级**：没有 `TransientEnv` 就没有这些属性，构造期已强制要求传入，
+  因此不存在“返回空集合假装本轮没有上下文”的分支。
+
+```csharp
+// 只统计系统片段，并据此决定要不要读图
+var systemFragments = Fragments.Count(f => f.From == PromptBuilder.From.system);
+Print($"system fragments: {systemFragments}, total: {Fragments.Count}");
+
+if (SharedState.TryGetValue("need_image", out var need) && need is true)
+{
+    var image = await CallToolAsync("read_image", new { path = "C:\\images\\a.png" });
+    Images.Add(image);
+}
+
+Api?.SupportsToolCalling
+```
+
 ---
 
 ## 3. 工具调用与图像输出
+
 
 ### 3.1 工具调用
 
@@ -186,4 +226,5 @@ search.Length
 
 `using` 可省略；默认已导入 `System`、`System.Collections.Generic`、`System.IO`、`System.Linq`、`System.Text`、
 `System.Threading`、`System.Threading.Tasks`、`Newtonsoft.Json`、`ShimmerChatLib`、
-`ShimmerChatLib.Generation`、`ShimmerChatLib.Interface` 与 `ShimmerChatBuiltin.CodeAct`。
+`ShimmerChatLib.Generation`、`ShimmerChatLib.Interface`、`SharperLLM.Util` 与 `ShimmerChatBuiltin.CodeAct`。
+其中 `SharperLLM.Util` 是为了让脚本能直接使用 `Fragments` 里的 `ChatMessage` / `PromptBuilder.From`。

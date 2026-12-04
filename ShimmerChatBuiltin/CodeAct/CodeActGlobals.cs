@@ -51,6 +51,7 @@ namespace ShimmerChatBuiltin.CodeAct
         public const int MaxImages = 16;
 
         private readonly IReadOnlyList<IToolV2> _allTools;
+        private readonly TransientEnv _transient;
         private readonly bool _imageOutputEnabled;
         private readonly CancellationToken _ct;
         private readonly string _parentCallId;
@@ -61,9 +62,15 @@ namespace ShimmerChatBuiltin.CodeAct
         private readonly SemaphoreSlim _toolGate = new(1, 1);
         private int _nestedCalls;
 
+        /// <param name="transient">
+        /// 本轮的 <see cref="TransientEnv"/>。传的是活引用而不是快照：
+        /// 脚本在整条前生成管线结束后才执行，读到的必须是最终上下文
+        /// （节点在 CodeAct 之后添加的片段、SharedState、API 选择都要可见）。
+        /// </param>
         public CodeActGlobals(
             PersistentEnv env,
             IReadOnlyList<IToolV2> tools,
+            TransientEnv transient,
             bool imageOutputEnabled,
             CancellationToken ct,
             string parentCallId,
@@ -71,6 +78,7 @@ namespace ShimmerChatBuiltin.CodeAct
         {
             Env = env;
             _allTools = tools;
+            _transient = transient;
             _imageOutputEnabled = imageOutputEnabled;
             _ct = ct;
             _parentCallId = parentCallId;
@@ -93,6 +101,26 @@ namespace ShimmerChatBuiltin.CodeAct
 
         /// <summary>本轮工具调用的取消令牌。异步调用与长循环都应使用它。</summary>
         public CancellationToken Ct => _ct;
+
+        /// <summary>
+        /// 本轮已构建的上下文片段（<see cref="TransientEnv.Fragments"/> 的活视图）。
+        /// 管线在脚本执行前已走完，因此这里看到的是最终交给模型的上下文，
+        /// 包括 CodeAct 节点之后添加的片段。只读视图：脚本不应改写管线状态。
+        /// </summary>
+        public IReadOnlyList<ContextSegment> Fragments => _transient.Fragments;
+
+        /// <summary>
+        /// 本轮节点间共享状态（<see cref="TransientEnv.SharedState"/> 的只读视图）。
+        /// 每次访问都重新取 <see cref="TransientEnv.SharedState"/>：续写等场景会整体替换字典，
+        /// 缓存引用会读到过期数据。需要持久化数据时请用 <see cref="KVData"/>。
+        /// </summary>
+        public IReadOnlyDictionary<string, object> SharedState => _transient.SharedState;
+
+        /// <summary>
+        /// 本轮生成使用的 API 设置（<see cref="TransientEnv.API"/>）。
+        /// 在 <c>APISelectNode</c> 之前为 null（尚未选定），脚本应显式处理 null。
+        /// </summary>
+        public APISetting? Api => _transient.API;
 
         /// <summary>self 引用，便于脚本写成 <c>CodeAct.CallAsync(...)</c> 提高可读性。</summary>
         public CodeActGlobals CodeAct => this;
