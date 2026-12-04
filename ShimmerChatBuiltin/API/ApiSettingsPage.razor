@@ -419,8 +419,9 @@
                         <div class="cfg-field cfg-span-6">
                             <label class="su-label">@Loc["API MODEL"]</label>
                             <div class="cfg-input-row">
-                                <input class="su-input" list="api-model-options" @bind="config.OpenAIModel"
-                                       placeholder="@Loc["api_settings.model_placeholder"]" />
+                                <ModelSelector @bind-Value="config.OpenAIModel"
+                                               Options="_availableModels"
+                                               Placeholder="@Loc["api_settings.model_placeholder"]" />
                                 <button type="button" class="su-btn su-btn-outline su-btn-sm"
                                         disabled="@_fetchingModels" @onclick="FetchModelsAsync">
                                     <i class="bi @(_fetchingModels ? "bi-hourglass-split" : "bi-arrow-repeat")"></i>
@@ -519,8 +520,9 @@
                         <div class="cfg-field cfg-span-6">
                             <label class="su-label">@Loc["API MODEL"]</label>
                             <div class="cfg-input-row">
-                                <input class="su-input" list="api-model-options" @bind="config.DeepSeekModel"
-                                       placeholder="@Loc["api_settings.model_placeholder"]" />
+                                <ModelSelector @bind-Value="config.DeepSeekModel"
+                                               Options="_availableModels"
+                                               Placeholder="@Loc["api_settings.model_placeholder"]" />
                                 <button type="button" class="su-btn su-btn-outline su-btn-sm"
                                         disabled="@_fetchingModels" @onclick="FetchModelsAsync">
                                     <i class="bi @(_fetchingModels ? "bi-hourglass-split" : "bi-arrow-repeat")"></i>
@@ -643,8 +645,9 @@
                         <div class="cfg-field cfg-span-6">
                             <label class="su-label">@Loc["API MODEL"]</label>
                             <div class="cfg-input-row">
-                                <input class="su-input" list="api-model-options" @bind="config.OpenCodeGoModel"
-                                       placeholder="@Loc["api_settings.model_placeholder"]" />
+                                <ModelSelector @bind-Value="config.OpenCodeGoModel"
+                                               Options="_availableModels"
+                                               Placeholder="@Loc["api_settings.model_placeholder"]" />
                                 <button type="button" class="su-btn su-btn-outline su-btn-sm"
                                         disabled="@_fetchingModels" @onclick="FetchModelsAsync">
                                     <i class="bi @(_fetchingModels ? "bi-hourglass-split" : "bi-arrow-repeat")"></i>
@@ -800,8 +803,9 @@
                         <div class="cfg-field cfg-span-6">
                             <label class="su-label">@Loc["API MODEL"]</label>
                             <div class="cfg-input-row">
-                                <input class="su-input" list="api-model-options" @bind="config.GeminiModel"
-                                       placeholder="@Loc["api_settings.model_placeholder"]" />
+                                <ModelSelector @bind-Value="config.GeminiModel"
+                                               Options="_availableModels"
+                                               Placeholder="@Loc["api_settings.model_placeholder"]" />
                                 <button type="button" class="su-btn su-btn-outline su-btn-sm"
                                         disabled="@_fetchingModels" @onclick="FetchModelsAsync">
                                     <i class="bi @(_fetchingModels ? "bi-hourglass-split" : "bi-arrow-repeat")"></i>
@@ -1005,16 +1009,6 @@
                 </section>
             }
         </div>
-    }
-
-    @if (apiSettings.Count > 0)
-    {
-        <datalist id="api-model-options">
-            @foreach (var model in _availableModels)
-            {
-                <option value="@model"></option>
-            }
-        </datalist>
     }
 </div>
 

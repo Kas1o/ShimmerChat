@@ -607,6 +607,28 @@ window.scrollNodePickerActiveIntoView = function (container) {
     }
 };
 
+// ─── Model selector scroll helper ────────────────
+
+/**
+ * 模型选择列表由 Blazor 自绘（不使用原生 <datalist>）：键盘上下移动高亮项后，
+ * .NET 侧拿不到 DOM 的 scrollTop，需要把高亮项滚入可视区。
+ * 只滚动面板自身，不用 scrollIntoView —— 后者会连带滚动页面，展开列表时把页面
+ * 滚走一截，光标下的内容会突然跳动。
+ */
+window.scrollActiveDropdownOptionIntoView = function (panel) {
+    if (!panel) return;
+    var active = panel.querySelector('[data-option-active="true"]');
+    if (!active) return;
+
+    var top = active.offsetTop;
+    var bottom = top + active.offsetHeight;
+    if (top < panel.scrollTop) {
+        panel.scrollTop = top;
+    } else if (bottom > panel.scrollTop + panel.clientHeight) {
+        panel.scrollTop = bottom - panel.clientHeight;
+    }
+};
+
 // ─── Tree Editor Drag & Drop Helpers ──────────────────
 
 /**

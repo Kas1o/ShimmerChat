@@ -173,6 +173,20 @@
 - 不得用「看起来成功」掩盖失败；不得自动补默认值后继续提交。
 - 加载失败时禁用保存/新建，并提供「重试」；不能把空列表伪装成「没有配置」。
 
+### 4.7 模型选择（自由输入 + 自绘列表）
+
+模型字段不是固定枚举：服务端可能返回任意名字，用户也可能填候选列表之外的模型，因此输入框始终接受自由文本，列表只作建议。
+
+- 不要使用原生 `<datalist>`：它的样式、空状态与键盘行为由浏览器决定，WebView 下不可控，也无法表达「还没获取模型」。
+  由 `ShimmerChatBuiltin/API/ModelSelector.razor` 自绘候选面板（`.cfg-model*` 类，样式在 `config-ui.css`）。
+- 展开时机：点击输入框、点击右侧箭头或开始输入；展开时先显示全部候选（当前值高亮），输入后才按输入内容做大小写不敏感的包含匹配。
+- 键盘：`↑` / `↓` 移动高亮（越界停在端点，不回绕），`Enter` 选中高亮项；没有高亮时 `Enter` / `Esc` / `Tab` 收起面板并保留输入文本。
+- 点击面板之外由透明遮罩关闭（`.cfg-model-backdrop`），不注册全局 click 监听。
+- 空状态必须显式：没有候选时显示「先获取模型」，有候选但无匹配时提示可直接输入自定义模型名。
+- 「获取模型」按钮仍是页面级操作，成功/失败提示留在字段下方，不塞进列表。
+- 键盘高亮滚动到可视区由 `wwwroot/js/util.js` 的 `scrollActiveDropdownOptionIntoView` 完成；Blazor 侧拿不到 `scrollTop`，这是该组件唯一依赖的 JS 辅助，脚本缺失会记录 `LogError`。
+- 过滤与高亮边界抽在同目录的 `ModelOptionList`，由 `ShimmerChatBuiltin.Tests` 覆盖，组件内不得再写第二套规则。
+
 ---
 
 ## 5. 数据与存储契约
@@ -234,6 +248,7 @@
 | `.cfg-body` / `.cfg-section` / `.cfg-section-head` | 正文与分区 |
 | `.cfg-grid` / `.cfg-field` / `.cfg-span-*` | 表单网格 |
 | `.cfg-field-hint` / `.cfg-field-error` | 字段说明 / 错误 |
+| `.cfg-model*` | 模型选择：自由输入 + 自绘候选列表（见 4.7） |
 | `.cfg-toggle` / `.cfg-toggle-row` | 开关 |
 | `.cfg-note` | 提示条 |
 | `.cfg-dialog*` / `.cfg-searchbox` / `.cfg-choice*` | 弹窗与检索列表 |

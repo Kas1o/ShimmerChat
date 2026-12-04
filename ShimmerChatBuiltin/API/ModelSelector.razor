@@ -1,0 +1,311 @@
+@inject ILocService Loc
+@inject IJSRuntime JS
+@inject ILogger<ModelSelector> Logger
+
+@*
+    模型名输入 + 自绘候选列表。
+    刻意不用原生 <datalist>：原生列表的样式、空状态与键盘行为由浏览器决定，
+    WebView 下不可控，也无法显示「还没获取模型」这类显式提示。
+    输入框始终接受任意文本（服务端可能返回列表外的自定义模型名），列表只是候选。
+*@
+<div class="cfg-model @(_open ? "is-open" : "")">
+    <div class="cfg-model-control">
+        <input @ref="_inputRef"
+               class="su-input"
+               type="text"
+               role="combobox"
+               aria-autocomplete="list"
+               aria-haspopup="listbox"
+               aria-expanded="@(_open ? "true" : "false")"
+               aria-controls="@_listId"
+               aria-activedescendant="@(_activeIndex >= 0 ? $"{_listId}-option-{_activeIndex}" : null)"
+               autocomplete="off"
+               spellcheck="false"
+               placeholder="@Placeholder"
+               value="@_text"
+               @oninput="OnInputAsync"
+               @onclick="OnClick"
+               @onkeydown="OnKeyDownAsync" />
+        @if (HasText)
+        {
+            <button type="button" class="cfg-model-clear"
+                    title="@Loc["api_settings.model_clear"]"
+                    aria-label="@Loc["api_settings.model_clear"]"
+                    @onclick="ClearAsync">
+                <i class="bi bi-x-circle-fill"></i>
+            </button>
+        }
+        <button type="button" class="cfg-model-toggle"
+                tabindex="-1"
+                aria-label="@Loc["api_settings.model_toggle"]"
+                title="@Loc["api_settings.model_toggle"]"
+                @onclick="ToggleAsync">
+            <i class="bi bi-chevron-@(_open ? "up" : "down")"></i>
+        </button>
+    </div>
+
+    @if (_open)
+    {
+        @* 透明遮罩负责「点击外部关闭」，不需要额外的全局 click 监听。 *@
+        <div class="cfg-model-backdrop" @onclick="Close"></div>
+        <div @ref="_panelRef" class="cfg-model-panel" id="@_listId" role="listbox"
+             aria-label="@Placeholder">
+            @if (Options.Count == 0)
+            {
+                <div class="cfg-model-empty">@Loc["api_settings.model_list_empty"]</div>
+            }
+            else if (_filtered.Count == 0)
+            {
+                <div class="cfg-model-empty">@Loc["api_settings.model_list_no_match"]</div>
+            }
+            else
+            {
+                @for (var i = 0; i < _filtered.Count; i++)
+                {
+                    var index = i;
+                    var model = _filtered[i];
+                    var selected = string.Equals(model, Value, StringComparison.Ordinal);
+                    var active = index == _activeIndex;
+                    <div class="cfg-model-option @(active ? "is-active" : "") @(selected ? "is-selected" : "")"
+                         role="option"
+                         id="@($"{_listId}-option-{index}")"
+                         title="@model"
+                         aria-selected="@(selected ? "true" : "false")"
+                         data-option-active="@(active ? "true" : "false")"
+                         @onclick="() => SelectAsync(model)">
+                        <span class="cfg-model-option-name">@model</span>
+                        @if (selected)
+                        {
+                            <i class="bi bi-check-lg"></i>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>候选模型名；顺序即显示顺序，组件不做二次排序或去重。</summary>
+    [Parameter]
+    public IReadOnlyList<string> Options { get; set; } = [];
+
+    /// <summary>当前模型名；允许为空，也允许是候选列表之外的自定义名字。</summary>
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    private readonly string _listId = $"cfg-model-list-{Guid.NewGuid():n}";
+
+    private ElementReference _inputRef;
+    private ElementReference _panelRef;
+
+    private bool _open;
+    private bool _scrollActivePending;
+    private string _text = string.Empty;
+
+    /// <summary>
+    /// 列表过滤词。与 <see cref="_text"/> 分开保存：展开列表时先显示全部候选
+    /// （当前值已高亮），只有用户真的输入后才按输入内容过滤。
+    /// </summary>
+    private string _filter = string.Empty;
+
+    private int _activeIndex = -1;
+    private List<string> _filtered = [];
+
+    private bool HasText => _text.Length > 0;
+
+    protected override void OnParametersSet()
+    {
+        // 外部改值（切换配置、OpenCode Go 模式切换改写默认模型）要覆盖内部输入状态，
+        // 否则输入框会停留在上一个配置的模型名。
+        var value = Value ?? string.Empty;
+        if (!string.Equals(_text, value, StringComparison.Ordinal))
+            _text = value;
+
+        if (_open)
+            RefreshFilter();
+    }
+
+    private void RefreshFilter()
+    {
+        _filtered = [.. ModelOptionList.Filter(Options, _filter)];
+
+        // 过滤后条目变少时把高亮索引拉回有效范围，避免 Enter 选中不存在的项。
+        if (_activeIndex >= _filtered.Count)
+            _activeIndex = _filtered.Count - 1;
+    }
+
+    private void Open()
+    {
+        _open = true;
+        _activeIndex = -1;
+        _filter = string.Empty;
+        RefreshFilter();
+
+        // 候选很多时先定位到当前值，避免用户每次都要在一长串模型里找自己选过的那个。
+        _activeIndex = _filtered.FindIndex(model => string.Equals(model, Value ?? string.Empty, StringComparison.Ordinal));
+        _scrollActivePending = _activeIndex >= 0;
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _activeIndex = -1;
+        _scrollActivePending = false;
+    }
+
+    /// <summary>
+    /// 点击输入框展开候选。刻意不用 @onfocus：聚焦事件先于同一次点击的 click 送达，
+    /// 遮罩可能在 click 之前插入，触屏上会把刚打开的列表立刻关掉。
+    /// 键盘用户仍可通过输入或方向键展开。
+    /// </summary>
+    private void OnClick()
+    {
+        if (_open)
+            return;
+
+        Open();
+    }
+
+    private async Task OnInputAsync(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? string.Empty;
+        _open = true;
+        _activeIndex = -1;
+        _filter = _text;
+        RefreshFilter();
+        await ValueChanged.InvokeAsync(_text);
+    }
+
+    private async Task SelectAsync(string model)
+    {
+        _text = model;
+        Close();
+        await ValueChanged.InvokeAsync(model);
+    }
+
+    private async Task ClearAsync()
+    {
+        _text = string.Empty;
+        _activeIndex = -1;
+        _filter = string.Empty;
+        RefreshFilter();
+        await ValueChanged.InvokeAsync(string.Empty);
+        await FocusInputAsync();
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (_open)
+        {
+            Close();
+            return;
+        }
+
+        Open();
+        await FocusInputAsync();
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        // 输入法组词期间的方向键 / Enter 属于候选词操作，不能当作列表导航。
+        if (e.IsComposing)
+            return;
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+            case "ArrowUp":
+            {
+                var delta = e.Key == "ArrowDown" ? 1 : -1;
+
+                if (!_open)
+                {
+                    // 首次展开时高亮当前值；当前值不在候选里才按方向进入列表。
+                    Open();
+                    if (_activeIndex < 0)
+                    {
+                        _activeIndex = ModelOptionList.MoveActive(-1, delta, _filtered.Count);
+                        _scrollActivePending = _activeIndex >= 0;
+                    }
+                    break;
+                }
+
+                _activeIndex = ModelOptionList.MoveActive(_activeIndex, delta, _filtered.Count);
+                _scrollActivePending = _activeIndex >= 0;
+                break;
+            }
+
+            case "Enter":
+                if (!_open)
+                    return;
+
+                if (_activeIndex >= 0 && _activeIndex < _filtered.Count)
+                    await SelectAsync(_filtered[_activeIndex]);
+                else
+                    Close();
+                break;
+
+            case "Escape":
+                if (_open)
+                    Close();
+                break;
+
+            case "Tab":
+                if (_open)
+                    Close();
+                break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollActivePending)
+            return;
+
+        _scrollActivePending = false;
+        if (!_open)
+            return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("scrollActiveDropdownOptionIntoView", _panelRef);
+        }
+        catch (JSDisconnectedException)
+        {
+            // 电路断开后页面已失活，滚动辅助没有意义。
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            // 滚动辅助缺失不影响选择，但必须在日志里暴露出来。
+            Logger.LogError(ex, "Failed to scroll the active model option into view.");
+        }
+    }
+
+    private async Task FocusInputAsync()
+    {
+        try
+        {
+            await _inputRef.FocusAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+            // 面板尚未渲染完成时调用 FocusAsync 会失败，焦点留在原处即可。
+        }
+    }
+}
