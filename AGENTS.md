@@ -60,6 +60,7 @@
 - 用户可见文本一律走本地化 Key；新增 Key 必须补齐所有受支持语言。
 - 日志分级：可恢复的边界失败用 `LogError`；违反契约但已兜底用 `LogWarning` + DebugOutput。不得用日志代替返回值。
 - 注释解释「为什么」，不复述代码「做什么」。
+- ShimmerChatBuiltin 和 ShimmerChat 属于顶层项目，不考虑外部调用兼容性。
 
 ---
 
