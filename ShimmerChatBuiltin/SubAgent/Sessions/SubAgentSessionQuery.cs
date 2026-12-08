@@ -15,7 +15,7 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
 
     /// <summary>会话索引的状态计数，用于筛选按钮上的数量徽标。</summary>
     public sealed record SubAgentSessionStatusCounts(
-        int Total, int Running, int Completed, int Failed);
+        int Total, int Running, int Completed, int Failed, int WaitingForInput = 0);
 
     /// <summary>
     /// 一个 SubAgent 配置分组。列表只渲染 <see cref="Sessions"/>（已筛选、已排序），
@@ -154,6 +154,7 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
             var running = 0;
             var completed = 0;
             var failed = 0;
+            var waiting = 0;
             foreach (var summary in summaries)
             {
                 switch (summary.Status)
@@ -164,13 +165,20 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
                     case SubAgentSessionStatus.Completed:
                         completed++;
                         break;
+                    case SubAgentSessionStatus.WaitingForInput:
+                        waiting++;
+                        break;
+                    case SubAgentSessionStatus.Failed:
+                        failed++;
+                        break;
                     default:
                         failed++;
                         break;
                 }
             }
 
-            return new SubAgentSessionStatusCounts(summaries.Count, running, completed, failed);
+            return new SubAgentSessionStatusCounts(
+                summaries.Count, running, completed, failed, waiting);
         }
 
         /// <summary>

@@ -31,6 +31,20 @@ namespace ShimmerChatLib.Interface
             CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// 带环境来源的流式生成。Invocation 在整个生成期间复用，能力集不会按轮重建。
+        /// </summary>
+        Task GenerateStreamAsync(
+            Agent agent,
+            Chat chat,
+            Func<ResponseEx, Task> onStreamDelta,
+            Func<ResponseEx, Task> onAssistantComplete,
+            Func<IReadOnlyList<Message>, Task>? onMessagesCommitted,
+            Func<Task>? onPostGenerationStarted,
+            GenerationInvocation invocation,
+            PipelineTreeOverrides? overrides = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// 非流式生成 AI 响应
         /// </summary>
         Task GenerateAsync(
@@ -45,6 +59,13 @@ namespace ShimmerChatLib.Interface
         /// </summary>
         Task<PreGenerationEnv> BuildEnvironment(
             Agent agent, Chat chat, CancellationToken ct,
+            PipelineTreeOverrides? overrides = null);
+
+        /// <summary>
+        /// 用已构造的 GenerationContext 构建环境。同一生成的所有轮次应传入同一个 Context。
+        /// </summary>
+        Task<PreGenerationEnv> BuildEnvironment(
+            Agent agent, Chat chat, GenerationContext context, CancellationToken ct,
             PipelineTreeOverrides? overrides = null);
 
         /// <summary>

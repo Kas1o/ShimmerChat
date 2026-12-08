@@ -64,12 +64,12 @@
                 </div>
 
                 <div class="cfg-grid">
-                    <div class="cfg-field cfg-span-5">
+                    <div class="cfg-field cfg-span-4">
                         <label class="su-label">@Loc["panel_subagent.label_name"]</label>
                         <input class="su-input" @bind="config.Name" />
                         <p class="cfg-field-hint">@Loc["subagent_config.name_hint"]</p>
                     </div>
-                    <div class="cfg-field cfg-span-4">
+                    <div class="cfg-field cfg-span-3">
                         <label class="su-label">@Loc["panel_subagent.label_output_mode"]</label>
                         <select class="su-select" @bind="config.OutputMode">
                             <option value="LastMessage">@Loc["panel_subagent.output_last_msg"]</option>
@@ -79,6 +79,15 @@
                         <p class="cfg-field-hint">@Loc["panel_subagent.output_help"]</p>
                     </div>
                     <div class="cfg-field cfg-span-3">
+                        <label class="su-label">@Loc["panel_subagent.label_interaction_policy"]</label>
+                        <select class="su-select" @bind="config.InteractionPolicy">
+                            <option value="@CapabilityPolicy.None">@Loc["panel_subagent.interaction_none"]</option>
+                            <option value="@CapabilityPolicy.Consume">@Loc["panel_subagent.interaction_consume"]</option>
+                            <option value="@CapabilityPolicy.Passthrough">@Loc["panel_subagent.interaction_passthrough"]</option>
+                        </select>
+                        <p class="cfg-field-hint">@Loc["panel_subagent.interaction_policy_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-2">
                         <label class="su-label">@Loc["subagent_config.id"]</label>
                         <div class="cfg-readonly-row">
                             <code title="@config.Guid.ToString("D")">@config.Guid.ToString("D")</code>

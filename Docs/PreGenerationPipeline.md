@@ -221,6 +221,13 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   `{"ok":true,"session_id":"…","subagent":"…","status":"completed","message_count":12,"output":"…"}`；
   失败时 `{"ok":false,"session_id":"…","code":"SESSION_NOT_FOUND","error":"…"}`。
   落盘失败不会中断调用，但会带上 `"persisted":false` 与 `persist_error`。
+- **Consume 挂起**：`SubAgentConfig.InteractionPolicy = Consume` 时，子代理的 `ask_user` 会返回
+  `status:"waiting_for_input"` 信封（含 `interaction_id`、`question`）。父 Agent 必须调用
+  `subagent_resume(session_id, interaction_id, answer)` 恢复；不会自动 skip、不会伪造答案。
+  `None`（默认）不提供交互能力；`Passthrough` 直接转发给父环境 UI。节点型
+  `SubAgentNode`/`PostSubAgentNode` 不支持 `Consume`。
+- **恢复入口**：`subagent_resume` 由 `SubAgentToolNode` 与 `subagent_call` 一起注册；参数
+  `session_id`、`interaction_id`、`answer`（`outcome=answered` 时必填）、`outcome`、`reason`。
 - **上下文**：续聊时载入会话历史 + 本次 `task`，**不注入父级 Fragments**（与工具既有行为一致）；
   父级上下文只在 `SubAgentNode` 里注入。
 - **`output` 与 OutputMode**：`LastMessage` = 最终 AI 文本（字符串）；`FullJson` = 整段交互的
@@ -230,8 +237,8 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   `subagent_call`（`SubAgentNode` / `PostSubAgentNode` 的片段输出仍只有文本）。
 - **错误码**：`INVALID_ARGUMENTS`、`SUBAGENT_REQUIRED`、`SUBAGENT_NOT_REGISTERED`、`TREE_NOT_FOUND`、
   `INVALID_SESSION_ID`、`SESSION_NOT_FOUND`、`SESSION_OWNER_MISMATCH`、`SESSION_STORE_ERROR`、
-  `NO_API`、`TREE_FAILED`、`LOOP_FAILED`。业务失败仍以信封 `ok:false` 返回（这样 `session_id`
-  始终可见），不是 `ToolResultStatus.Failed`。
+  `NO_API`、`TREE_FAILED`、`LOOP_FAILED`、`CAPABILITY_UNAVAILABLE`、`SESSION_WAITING_FOR_INPUT`。
+  业务失败仍以信封 `ok:false` 返回（这样 `session_id` 始终可见），不是 `ToolResultStatus.Failed`。
 - **取消**：`subagent_call` 实现 `IToolV3`，本轮取消令牌贯穿修饰器树、子代理后处理管线与轮次循环。
   用户停止时抛 `OperationCanceledException`，会话状态记为 failed 且 `ErrorCode = CANCELLED`，
   不返回 `ok:false` 信封——否则父级会把它当成"子代理正常失败"并继续循环。
@@ -239,7 +246,7 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   不写入 `Chats` / 消息存储。查看、导出、删除见 Settings 的「SubAgent 会话」面板（`SubAgentSessionPanel`）。
 - **会话面板（大量数据下的可用性）**：列表按配置分组，组内默认只渲染前 20 条，底部「再显示」按批追加，
   组标题可折叠，顶部有「折叠/展开全部」；支持关键词搜索（标题 / 最后预览 / 配置名 / session_id）、
-  状态筛选（全部 / 进行中 / 已完成 / 失败，带数量徽标）与排序（最近更新 / 最新创建 / 消息最多 / 标题）。
+  状态筛选（全部 / 进行中 / 等待回答 / 已完成 / 失败，带数量徽标）与排序（最近更新 / 最新创建 / 消息最多 / 标题）。
   筛选与排序只读索引，不额外读盘；分组与排序逻辑集中在 `SubAgentSessionQuery`（纯逻辑，可单测）。
 - **会话详情窗口**：详情默认只渲染最近 50 条消息（`SubAgentTranscriptWindow.PageSize`），
   「显示更早」向上扩展并把窗口起点固定在绝对下标上——这样自动刷新追加新消息时不会挤走正在阅读的内容。

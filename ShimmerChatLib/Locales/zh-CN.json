@@ -1,4 +1,5 @@
 {
+  "capability.user_interaction": "用户交互",
   "category.file_system": "文件系统",
   "category.read_write": "读写",
   "category.browse": "浏览",

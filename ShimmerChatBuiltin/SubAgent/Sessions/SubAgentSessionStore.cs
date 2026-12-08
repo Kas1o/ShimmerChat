@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Newtonsoft.Json;
 using ShimmerChatLib;
+using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.SubAgent.Sessions
@@ -150,8 +151,11 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         /// <summary>新建会话并持有会话锁；首次落盘失败只记录在作用域上，不阻断本次调用。</summary>
         public static SubAgentSessionOpenResult StartNew(
             IKVDataService kvData, IDebugOutputService? debugOutput, SubAgentConfig config,
-            string title, Message firstMessage, Guid? parentChatGuid, Guid? parentAgentGuid)
+            string title, Message firstMessage, Guid? parentChatGuid, Guid? parentAgentGuid,
+            SubAgentToolOptions? options = null, CapabilityPolicy interactionPolicy = CapabilityPolicy.None)
         {
+            options ??= SubAgentToolOptions.InheritParent;
+
             var session = new SubAgentSession
             {
                 ConfigGuid = config.Guid,
@@ -159,6 +163,9 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
                 Title = title,
                 ParentChatGuid = parentChatGuid,
                 ParentAgentGuid = parentAgentGuid,
+                SharedChatGuid = options.SharedChatGuid,
+                SharedAgentGuid = options.SharedAgentGuid,
+                InteractionPolicy = interactionPolicy,
                 Messages = [firstMessage]
             };
 
@@ -392,6 +399,27 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
             Session.Status = SubAgentSessionStatus.Failed;
             Session.ErrorCode = code;
             Session.ErrorMessage = errorMessage;
+            Session.UpdatedAt = DateTime.Now;
+            return Persist();
+        }
+
+        /// <summary>标记 Consume 挂起并落盘 pending。不是失败；等待父 Agent resume。</summary>
+        public bool Suspend(SubAgentPendingInteraction pending)
+        {
+            ArgumentNullException.ThrowIfNull(pending);
+            Session.Status = SubAgentSessionStatus.WaitingForInput;
+            Session.PendingInteraction = pending;
+            Session.ErrorCode = null;
+            Session.ErrorMessage = null;
+            Session.UpdatedAt = DateTime.Now;
+            return Persist();
+        }
+
+        /// <summary>恢复执行前清除 pending 并把状态置回 Running。</summary>
+        public bool Resume()
+        {
+            Session.Status = SubAgentSessionStatus.Running;
+            Session.PendingInteraction = null;
             Session.UpdatedAt = DateTime.Now;
             return Persist();
         }

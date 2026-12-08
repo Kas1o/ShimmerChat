@@ -67,7 +67,8 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
             string? Content,
             string? FailCode,
             string? FailMessage,
-            IReadOnlyList<MessageImage>? Images);
+            IReadOnlyList<MessageImage>? Images,
+            ToolSuspension? Suspension = null);
 
         public async Task<PostNodeResult> ExecuteAsync(PostNodeExecutionContext context)
         {
@@ -95,6 +96,31 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
                     $"Round {env.RoundIndex}: {toolCalls.Count - calls.Count} tool call(s) dropped by MaxCallsPerRound={MaxCallsPerRound}.");
             }
 
+            // 挂起要求本轮只有一个 tool call：否则其余调用没有 tool_result，历史会残缺。
+            // 在调用任何工具之前预检，避免执行到一半才发现要挂起。
+            if (calls.Count > 1 && calls.Any(call => FindTool(env, call.name) is ISuspendableTool { CanSuspend: true }))
+            {
+                env.Persistent.DebugOutput.Write("PostToolCallNode", "ToolCall",
+                    $"Round {env.RoundIndex}: suspension requested in a round with {calls.Count} tool calls; " +
+                    "no tool was executed. The model must retry with a single call.");
+
+                foreach (var toolCall in calls)
+                {
+                    PostChat.Append(env,
+                        new ChatMessage
+                        {
+                            Content = $"[Tool error] {ToolErrorCodes.SuspensionUnsupported}: " +
+                                      "A suspendable interaction requires exactly one tool call in the round. " +
+                                      "Retry with a single tool call.",
+                            id = toolCall.id
+                        },
+                        ResolveSender());
+                }
+
+                env.LoopDirective = PostLoopDirective.Continue;
+                return PostNodeResult.SuccessResult();
+            }
+
             foreach (var toolCall in calls)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -104,6 +130,19 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
 
                 if (outcome.FailCode != null)
                     return Fail(outcome.FailCode, outcome.FailMessage ?? "Tool call failed.");
+
+                if (outcome.Suspension != null)
+                {
+                    // 控制信号：不写 tool_result，交给 SubAgentLoopHost 停止 loop。
+                    // 单轮多调用已在上面预检；这里只做防御。
+                    if (calls.Count > 1)
+                        return Fail(ToolErrorCodes.SuspensionUnsupported,
+                            "A suspendable interaction requires exactly one tool call in the round.");
+
+                    env.Suspension = outcome.Suspension;
+                    env.LoopDirective = PostLoopDirective.Continue;
+                    return PostNodeResult.SuccessResult();
+                }
 
                 // 工具执行期间可能发生取消（尤其是等待用户输入）：写库前再检查一次，
                 // 避免把"半轮工具结果"落进对话。
@@ -138,7 +177,7 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
             try
             {
                 var result = await InvokeAsync(env, tool, toolCall, ct);
-                return Interpret(env, toolCall, result);
+                return Interpret(env, tool, toolCall, result);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -183,8 +222,24 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
         }
 
         /// <summary>把工具结果翻译成"写给模型的内容"或硬失败。</summary>
-        private ToolCallOutcome Interpret(PostGenerationEnv env, ToolCall toolCall, ToolResult result)
+        private ToolCallOutcome Interpret(PostGenerationEnv env, IToolV2 tool, ToolCall toolCall, ToolResult result)
         {
+            if (result.Status == ToolResultStatus.Suspended)
+            {
+                if (result.Suspension == null || tool is not ISuspendableTool { CanSuspend: true })
+                {
+                    env.Persistent.DebugOutput.Write("PostToolCallNode", "ToolCall",
+                        $"Round {env.RoundIndex}: tool '{toolCall.name}' returned Suspended but is not a " +
+                        "suspendable tool in this environment; reporting a tool error.");
+                    return new ToolCallOutcome(
+                        $"[Tool error] {ToolErrorCodes.SuspensionUnsupported}: " +
+                        $"Tool '{toolCall.name}' cannot suspend in this execution boundary.",
+                        null, null, null);
+                }
+
+                return new ToolCallOutcome(null, null, null, null, result.Suspension);
+            }
+
             if (result.Status == ToolResultStatus.Completed)
                 return new ToolCallOutcome(result.Content ?? string.Empty, null, null, result.Images);
 
@@ -201,6 +256,9 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
                 $"[Tool error] {result.ErrorCode ?? NodeErrorCodes.CommonError}: {result.ErrorMessage}",
                 null, null, null);
         }
+        private static IToolV2? FindTool(PostGenerationEnv env, string name)
+            => env.Tools.FirstOrDefault(t => string.Equals(t.GetDefinition().name, name, StringComparison.Ordinal));
+
         private string ResolveSender() => EmitSender switch
         {
             PostToolResultSender.User => Sender.User,

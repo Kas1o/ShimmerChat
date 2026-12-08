@@ -376,13 +376,19 @@ public class MyTool : IAutoCreateToolV2, IToolV3
 | 工具内部超时（`ct` 未取消） | 预期失败返回 `ServiceError`；抛出时执行节点按超时处理 |
 
 - **取消必须贯穿**：HTTP 请求、文件 IO、脚本执行、`Task.Delay` 都传 `ct`；等待用户输入只能用
-  `env.Interactions.RequestAsync(chatGuid, request, timeout, ct)`（内部 `WaitAsync(ct)`），
+  `env.Capabilities.Require<IUserInteractionCapability>().RequestAsync(request, timeout, ct)`，
   禁止裸 `await tcs.Task`，否则整个对话在本轮内无法停止。
+- **能力在构造期检查**：需要用户输入的自动创建工具必须在 `Create(PersistentEnv)` 里
+  `Require<IUserInteractionCapability>()`；能力缺失时工具不会被创建，执行节点返回
+  `TOOL_CAPABILITY_UNAVAILABLE`。不要先构造工具、等到 `ExecuteAsync` 再判空。
 - **不要**把取消吞成失败：`catch (OperationCanceledException) { return ToolResult.Fail(...) }` 会让
   用户按了停止后仍继续下一轮。需要区分"内部超时"时用
   `catch (OperationCanceledException) when (!ct.IsCancellationRequested)`。
-- 需要用户输入时，没有交互通道（如子代理虚拟会话）立即返回
-  `ToolErrorCodes.InteractionUnavailable`，不无声空等。
+- 旧工具如果仍读 `env.Interactions`：该字段只在主对话（`GenerationOrigin.User`）且存在 UI 能力时填充；
+  子代理/Provider 环境为 `null`。新工具必须使用能力集，不要依赖这个兼容字段。
+- `Consume` 子代理的交互会返回 `ToolResultStatus.Suspended`；只有实现 `ISuspendableTool` 且
+  `CanSuspend=true` 的工具可以返回它。CodeAct 脚本内不能挂起，执行节点会转成
+  `TOOL_SUSPENSION_UNSUPPORTED`。
 - 工具只产出数据与结果，不在工具里拼接给模型看的提示词文本（提示词属于节点/片段）。
 - 预期内的失败是**返回值**；只有编程错误、宿主契约被破坏才抛异常。`continueOnToolError=true`
   时执行节点会把异常转成 `[Tool error]` 文本，**并写入 DebugOutput**。
@@ -395,6 +401,26 @@ public class MyTool : IAutoCreateToolV2, IToolV3
 
 参见 `SubAgentToolV2` + `SubAgentToolNode` 的组合模式：工具本身不是 `IAutoCreateToolV2`，
 由节点把配置注册进去，工具实例在多轮之间共享。
+
+### 环境能力与自定义能力
+
+能力契约继承 `IEnvironmentCapability`，用 `[CapabilityInfo("stable.id", NameKey = "...")]` 标注稳定标识：
+
+```csharp
+[CapabilityInfo("my-plugin.sandbox", NameKey = "capability.my_sandbox")]
+public interface IMySandboxCapability : IEnvironmentCapability
+{
+    Task<ReadOnlyMemory<byte>> ReadAsync(string path, CancellationToken ct);
+}
+```
+
+- 自动创建工具在 `Create` 里 `env.Capabilities.Require<IMySandboxCapability>()`；缺失即构造失败。
+- 宿主/测试通过 `EnvironmentCapabilityBuilder.Add<IMySandboxCapability>(impl)` 注入。
+- 生成提供器实现 `IEnvironmentCapabilityContributor`，在 `Contribute` 中追加能力。
+- 子代理当前只派生 `IUserInteractionCapability`；其他能力需要扩展 `GenerationContextFactory.DeriveForSubAgent`。
+- 能力契约放在插件私有程序集时，只有该插件 ALC 内的类型能识别；跨插件共享契约必须放
+  `ShimmerChatLib`（或未来的共享契约程序集）。
+- 详细契约见 [环境能力系统](EnvironmentCapabilities.md)。
 
 ---
 

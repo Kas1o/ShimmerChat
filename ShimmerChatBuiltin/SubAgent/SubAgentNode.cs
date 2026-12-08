@@ -45,6 +45,33 @@ namespace ShimmerChatBuiltin.SubAgent
                 return NodeResult.Failure(NodeErrorCodes.ConfigNotFound,
                     loc.Format("node_err.subagent_no_tree", config.Name));
 
+            if (config.InteractionPolicy == CapabilityPolicy.Consume)
+            {
+                return NodeResult.Failure(
+                    NodeErrorCodes.CapabilityPolicyUnsupported,
+                    loc.Format("node_err.subagent_consume_requires_tool_call", config.Name));
+            }
+
+            var agentGuid = SharedGuid ? context.Env.Persistent.AgentGuid : config.Guid;
+            GenerationContext childContext;
+            try
+            {
+                childContext = GenerationContextFactory.DeriveForSubAgent(
+                    context.Env.Persistent.Context,
+                    new GenerationEnvironmentDescriptor(
+                        GenerationOrigin.SubAgent, context.Env.Persistent.ChatGuid, agentGuid,
+                        SourceId: config.Guid.ToString(), DisplayName: config.Name),
+                    config.InteractionPolicy,
+                    config.Name);
+            }
+            catch (CapabilityUnavailableException ex)
+            {
+                return NodeResult.Failure(
+                    NodeErrorCodes.ToolCapabilityUnavailable,
+                    loc.Format("node_err.subagent_capability_unavailable", config.Name, ex.Message),
+                    details: ex.ToString());
+            }
+
             // 1. 创建隔离的 PreGenerationEnv，将父级 Fragments 转为临时对话写入虚拟 Chat
             var persistent = new PersistentEnv
             {
@@ -55,9 +82,9 @@ namespace ShimmerChatBuiltin.SubAgent
                 DebugOutput = context.Env.Persistent.DebugOutput,
                 PostGenerationManager = context.Env.Persistent.PostGenerationManager,
                 Chat = new Chat { Name = "sub", Guid = context.Env.Persistent.ChatGuid },
-                Agent = CreateVirtualAgent(config,
-                    SharedGuid ? context.Env.Persistent.AgentGuid : config.Guid),
-                Services = context.Env.Persistent.Services
+                Agent = CreateVirtualAgent(config, agentGuid),
+                Services = context.Env.Persistent.Services,
+                Context = childContext
             };
 
             var subEnv = new PreGenerationEnv(persistent);
@@ -132,7 +159,8 @@ namespace ShimmerChatBuiltin.SubAgent
                         {
                             ResponseMessage = result.ResponseMessage,
                             LoopDirective = result.LoopDirective,
-                            Appended = appended
+                            Appended = appended,
+                            Suspension = result.Suspension
                         };
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -195,6 +223,14 @@ namespace ShimmerChatBuiltin.SubAgent
             {
                 // 释放子代理生成期间注册的会话级资源（如 MCP 连接）。
                 await DisposeSubEnvResourcesAsync(persistent, context.Env.Persistent.DebugOutput);
+            }
+
+            if (host.Suspension != null)
+            {
+                // 节点型子代理没有父 Agent 轮次；Consume 已在入口拒绝。这里是契约防御。
+                return NodeResult.Failure(
+                    NodeErrorCodes.CapabilityPolicyUnsupported,
+                    loc.Format("node_err.subagent_consume_requires_tool_call", config.Name));
             }
 
             // 5. 输出格式化，注入父级上下文

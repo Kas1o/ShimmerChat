@@ -46,5 +46,12 @@ namespace ShimmerChatLib.Generation
 
         /// <summary>节点是否改动过 Chat。</summary>
         public bool ChatMutated { get; init; }
+
+        /// <summary>
+        /// 子代理交互挂起信号（仅 SubAgent 的 Consume 策略产生）。
+        /// 非 null 时 <see cref="Success"/> 仍为 true；调用方必须保存 pending 并停止 loop，
+        /// 不能把它当失败或普通结果。
+        /// </summary>
+        public ToolSuspension? Suspension { get; init; }
     }
 }

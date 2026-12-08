@@ -27,23 +27,43 @@ namespace ShimmerChatBuiltin.ToolManage
                     NodeErrorCodes.ToolNotFound,
                     loc["node_err.tool_instantiate_empty"]));
 
-            try
+            var result = context.Env.Persistent.ToolRegistry.TryCreateInstance(
+                ToolTypeName, context.Env.Persistent);
+
+            switch (result.Status)
             {
-                var tool = context.Env.Persistent.ToolRegistry.CreateInstance(ToolTypeName, context.Env.Persistent);
-                if (tool == null)
+                case ToolCreateStatus.Ok when result.Tool != null:
+                    context.Env.Transient.Tools.Add(result.Tool);
+                    return Task.FromResult(NodeResult.SuccessResult());
+
+                case ToolCreateStatus.CapabilityUnavailable:
+                {
+                    var capability = result.MissingCapability;
+                    var capabilityName = capability == null
+                        ? "unknown"
+                        : capability.NameKey != null
+                            ? loc[capability.NameKey]
+                            : capability.Id;
+
+                    return Task.FromResult(NodeResult.Failure(
+                        NodeErrorCodes.ToolCapabilityUnavailable,
+                        loc.Format("node_err.tool_capability_unavailable",
+                            ToolTypeName, capabilityName, context.Env.Persistent.Environment.Display),
+                        details: result.Error?.ToString()));
+                }
+
+                case ToolCreateStatus.TypeNotFound:
+                case ToolCreateStatus.NotAutoCreate:
                     return Task.FromResult(NodeResult.Failure(
                         NodeErrorCodes.ToolNotFound,
-                        loc.Format("node_err.tool_instantiate_type_not_found", ToolTypeName)));
+                        loc.Format("node_err.tool_instantiate_type_not_found", ToolTypeName),
+                        details: result.Error?.ToString()));
 
-                context.Env.Transient.Tools.Add(tool);
-                return Task.FromResult(NodeResult.SuccessResult());
-            }
-            catch (Exception ex)
-            {
-                return Task.FromResult(NodeResult.Failure(
-                    NodeErrorCodes.ToolNotFound,
-                    loc.Format("node_err.tool_instantiate_create_failed", ToolTypeName),
-                    details: ex.ToString()));
+                default:
+                    return Task.FromResult(NodeResult.Failure(
+                        NodeErrorCodes.ToolNotFound,
+                        loc.Format("node_err.tool_instantiate_create_failed", ToolTypeName),
+                        details: result.Error?.ToString()));
             }
         }
     }

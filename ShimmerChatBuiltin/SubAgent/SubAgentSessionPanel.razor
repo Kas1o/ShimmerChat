@@ -124,6 +124,10 @@
                                 @onclick="() => SetStatusFilter(SubAgentSessionStatus.Completed)">
                             @Loc["panel_sub_agent_sessions.status_completed"] <span class="sessions-filter-count">@_counts.Completed</span>
                         </button>
+                        <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.WaitingForInput ? "active" : "")"
+                                @onclick="() => SetStatusFilter(SubAgentSessionStatus.WaitingForInput)">
+                            @Loc["panel_sub_agent_sessions.status_waiting"] <span class="sessions-filter-count">@_counts.WaitingForInput</span>
+                        </button>
                         <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.Failed ? "active" : "")"
                                 @onclick="() => SetStatusFilter(SubAgentSessionStatus.Failed)">
                             @Loc["panel_sub_agent_sessions.status_failed"] <span class="sessions-filter-count">@_counts.Failed</span>
@@ -310,6 +314,15 @@
                         <div class="su-alert su-alert-danger sessions-failure" style="padding:8px 12px;font-size:0.85em;">
                             <div><strong>@_selectedSession.ErrorCode</strong></div>
                             <div style="white-space:pre-wrap;">@_selectedSession.ErrorMessage</div>
+                        </div>
+                    }
+
+                    @if (_selectedSession is { Status: SubAgentSessionStatus.WaitingForInput, PendingInteraction: { } pending })
+                    {
+                        <div class="su-alert su-alert-warning sessions-failure" style="padding:8px 12px;font-size:0.85em;">
+                            <div><strong>@Loc["panel_sub_agent_sessions.waiting_title"]</strong></div>
+                            <div style="white-space:pre-wrap;">@pending.Title</div>
+                            <div class="su-text-xs su-text-2">@Loc["panel_sub_agent_sessions.waiting_hint"]</div>
                         </div>
                     }
 
@@ -1125,6 +1138,7 @@
     {
         SubAgentSessionStatus.Completed => "su-badge-success",
         SubAgentSessionStatus.Failed => "su-badge-danger",
+        SubAgentSessionStatus.WaitingForInput => "su-badge-warning",
         _ => "su-badge-accent"
     };
 
@@ -1132,6 +1146,7 @@
     {
         SubAgentSessionStatus.Completed => Loc["panel_sub_agent_sessions.status_completed"],
         SubAgentSessionStatus.Failed => Loc["panel_sub_agent_sessions.status_failed"],
+        SubAgentSessionStatus.WaitingForInput => Loc["panel_sub_agent_sessions.status_waiting"],
         _ => Loc["panel_sub_agent_sessions.status_running"]
     };
 

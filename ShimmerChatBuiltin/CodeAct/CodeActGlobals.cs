@@ -233,6 +233,15 @@ namespace ShimmerChatBuiltin.CodeAct
                 _toolGate.Release();
             }
 
+            if (result.Status == ToolResultStatus.Suspended)
+            {
+                // 脚本的 C# 调用栈无法恢复；Consume 交互不能穿过 CodeAct。
+                throw new CodeActException(
+                    ToolErrorCodes.SuspensionUnsupported,
+                    $"Tool '{definition.name}' requested suspension, but a CodeAct script cannot suspend. " +
+                    "Call the interaction tool directly from the model loop instead.");
+            }
+
             Env.DebugOutput.Write("CodeAct", "ToolCall",
                 $"Round {_roundIndex}: '{definition.name}' (#{_nestedCalls}) " +
                 $"{(result.Status == ToolResultStatus.Completed ? "completed" : $"failed: {result.ErrorCode}")}");

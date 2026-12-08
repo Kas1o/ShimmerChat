@@ -66,6 +66,12 @@ namespace ShimmerChatLib.Generation
         /// <summary>节点是否改动过 Chat。宿主据此决定滚动与刷新。</summary>
         public bool ChatMutated { get; set; }
 
+        /// <summary>
+        /// 子代理交互挂起信号。非 null 时组合节点应立即停止，宿主把控制权交回
+        /// <c>SubAgentToolV2</c>；主流程看到它属于契约违约，必须显式失败/记录。
+        /// </summary>
+        public ToolSuspension? Suspension { get; set; }
+
         /// <summary>会话对象（= <see cref="PersistentEnv.Chat"/>）。节点直接在此增删改消息。</summary>
         public Chat Chat => Persistent.Chat;
 

@@ -1,4 +1,6 @@
+using Newtonsoft.Json;
 using ShimmerChatLib;
+using ShimmerChatLib.Generation;
 
 namespace ShimmerChatBuiltin.SubAgent.Sessions
 {
@@ -12,7 +14,12 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         /// <summary>上一次调用正常结束</summary>
         Completed,
         /// <summary>上一次调用失败，错误码/错误信息记录在会话上</summary>
-        Failed
+        Failed,
+        /// <summary>
+        /// Consume 交互挂起：ask_user 已把问题交回父 Agent，等待 subagent_resume。
+        /// 这不是失败；不会自动 skip，也不会伪造答案。
+        /// </summary>
+        WaitingForInput
     }
 
     /// <summary>
@@ -52,10 +59,21 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         /// <summary>最近一次调用的 OutputMode 输出文本。</summary>
         public string? OutputText { get; set; }
 
-        /// <summary>创建会话时的父对话 Guid，仅用于溯源，与 SharedChatGuid 开关无关。</summary>
+        /// <summary>Consume 挂起时待父 Agent 回答的交互；其他状态为 null。</summary>
+        public SubAgentPendingInteraction? PendingInteraction { get; set; }
+
+        /// <summary>创建会话时生效的作用域选项；resume 不依赖当前节点配置。</summary>
+        public bool SharedChatGuid { get; set; } = true;
+
+        public bool SharedAgentGuid { get; set; } = true;
+
+        /// <summary>创建会话时生效的交互策略；resume 时继续使用。</summary>
+        public CapabilityPolicy InteractionPolicy { get; set; } = CapabilityPolicy.None;
+
+        /// <summary>创建会话时的父对话 Guid，用于 resume 所有权校验；与 SharedChatGuid 开关无关。</summary>
         public Guid? ParentChatGuid { get; set; }
 
-        /// <summary>创建会话时的父 Agent Guid，仅用于溯源，与 SharedAgentGuid 开关无关。</summary>
+        /// <summary>创建会话时的父 Agent Guid，用于 resume 所有权校验；与 SharedAgentGuid 开关无关。</summary>
         public Guid? ParentAgentGuid { get; set; }
 
         /// <summary>会话消息。复用 <see cref="Message"/>，因此带 sender / timestamp / 版本信息。</summary>
@@ -109,6 +127,41 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
 
         private static string Truncate(string text, int maxLength)
             => text.Length <= maxLength ? text : text[..maxLength] + "…";
+    }
+
+    /// <summary>
+    /// 挂起中的交互。只存在于会话 JSON 中（KVData 空间 <c>SubAgent</c>），
+    /// 不写入 Chat/消息存储；父 Agent 回答后由 resume 清除。
+    /// </summary>
+    public sealed class SubAgentPendingInteraction
+    {
+        public Guid InteractionId { get; set; } = Guid.NewGuid();
+
+        /// <summary>子代理 assistant 消息里 ask_user 的 tool call id；resume 时用它写 tool_result。</summary>
+        public string ToolCallId { get; set; } = "";
+
+        public string Title { get; set; } = "";
+
+        public string? Message { get; set; }
+
+        public List<SubAgentPendingField> Fields { get; set; } = [];
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        /// <summary>请求的超时；null 表示不设上限。挂起期间没有后台计时器，resume 时检查。</summary>
+        public DateTime? ExpiresAt { get; set; }
+    }
+
+    /// <summary>挂起交互的声明式字段快照（不依赖 ToolUiForm 的序列化细节）。</summary>
+    public sealed class SubAgentPendingField
+    {
+        [JsonProperty("name")] public string Name { get; set; } = "";
+        [JsonProperty("kind")] public string Kind { get; set; } = "";
+        [JsonProperty("label")] public string? Label { get; set; }
+        [JsonProperty("options")] public List<string>? Options { get; set; }
+        [JsonProperty("required")] public bool Required { get; set; }
+        [JsonProperty("placeholder")] public string? Placeholder { get; set; }
+        [JsonProperty("value")] public string? Value { get; set; }
     }
 
     /// <summary>

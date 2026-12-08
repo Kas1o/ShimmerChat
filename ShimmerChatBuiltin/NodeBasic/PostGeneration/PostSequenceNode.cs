@@ -29,6 +29,10 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
                     var result = await child.ExecuteAsync(context);
                     if (!result.Success)
                         return result;
+
+                    // 子代理交互挂起：不再执行后续节点，把控制权交回 SubAgentToolV2。
+                    if (context.Env.Suspension != null)
+                        return PostNodeResult.SuccessResult();
                 }
             }
             return PostNodeResult.SuccessResult();

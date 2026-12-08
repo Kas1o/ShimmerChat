@@ -192,7 +192,7 @@ public class GenerationSessionService
     /// </summary>
     public void StartGeneration(GenerationSession session, Agent agent, Chat chat,
         bool throwExceptionInsteadOfPopup = false, PipelineTreeOverrides? overrides = null,
-        CancellationToken externalCt = default)
+        CancellationToken externalCt = default, GenerationInvocation? invocation = null)
     {
         if (session.IsActive)
         {
@@ -210,9 +210,10 @@ public class GenerationSessionService
         session.NotifyStateChanged();
 
         var ct = session.Cts.Token;
+        var effectiveInvocation = invocation ?? GenerationInvocation.ForUser(chat, agent);
         session.RunningTask = Task.Run(() =>
             RunGenerationLoop(session, agent, chat, continuationMessage: null,
-                throwExceptionInsteadOfPopup, overrides, ct));
+                throwExceptionInsteadOfPopup, overrides, effectiveInvocation, ct));
     }
 
     /// <summary>
@@ -236,9 +237,10 @@ public class GenerationSessionService
         session.NotifyStateChanged();
 
         var ct = session.Cts.Token;
+        var invocation = GenerationInvocation.ForUser(chat, agent);
         session.RunningTask = Task.Run(() =>
             RunGenerationLoop(session, agent, chat, continuationMessage,
-                throwExceptionInsteadOfPopup, overrides: null, ct));
+                throwExceptionInsteadOfPopup, overrides: null, invocation, ct));
     }
 
     // ---- 生成主循环 ----
@@ -250,6 +252,7 @@ public class GenerationSessionService
         Message? continuationMessage,
         bool throwExceptionInsteadOfPopup,
         PipelineTreeOverrides? overrides,
+        GenerationInvocation invocation,
         CancellationToken ct)
     {
         string? originalContent = continuationMessage?.CurrentVersion?.Content;
@@ -292,6 +295,7 @@ public class GenerationSessionService
                     session.NotifyStateChanged();
                     return Task.CompletedTask;
                 },
+                invocation: invocation,
                 overrides: overrides,
                 cancellationToken: ct);
         }

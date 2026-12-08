@@ -151,12 +151,13 @@ public class SubAgentSessionQueryTests
             Summary("a", status: SubAgentSessionStatus.Running),
             Summary("b", status: SubAgentSessionStatus.Completed),
             Summary("c", status: SubAgentSessionStatus.Completed),
-            Summary("d", status: SubAgentSessionStatus.Failed)
+            Summary("d", status: SubAgentSessionStatus.Failed),
+            Summary("e", status: SubAgentSessionStatus.WaitingForInput)
         };
 
         var counts = SubAgentSessionQuery.CountByStatus(summaries);
 
-        counts.Should().Be(new SubAgentSessionStatusCounts(4, 1, 2, 1));
+        counts.Should().Be(new SubAgentSessionStatusCounts(5, 1, 2, 1, 1));
     }
 
     [Fact]

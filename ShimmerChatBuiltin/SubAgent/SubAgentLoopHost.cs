@@ -17,6 +17,9 @@ public sealed class SubAgentPostRound
 
     /// <summary>后处理节点追加到虚拟对话的消息（如工具结果），需要并入子代理上下文。</summary>
     public IReadOnlyList<Message> Appended { get; init; } = Array.Empty<Message>();
+
+    /// <summary>子代理交互挂起信号；非 null 时本轮不继续，由 SubAgentToolV2 保存 pending。</summary>
+    public ToolSuspension? Suspension { get; init; }
 }
 
 /// <summary>
@@ -56,6 +59,12 @@ public class SubAgentLoopHost : IToolCallLoopHost
 
     /// <summary>获取当前 PromptContext（重建后可能被替换），供输出格式化使用。</summary>
     public SubAgentPromptContext CurrentContext => (SubAgentPromptContext)_promptContext;
+
+    /// <summary>
+    /// 本轮是否因 Consume 交互而挂起。非 null 时 SubAgentToolV2 必须保存 pending 并返回
+    /// waiting_for_input，而不是继续格式化输出/标记完成。
+    /// </summary>
+    public ToolSuspension? Suspension { get; private set; }
 
     public SubAgentLoopHost(
         SubAgentPromptContext promptContext,
@@ -103,6 +112,14 @@ public class SubAgentLoopHost : IToolCallLoopHost
             var appended = (SubAgentPromptContext.CloneChatMessage(content), from);
             _conversation.Add(appended);
             _onMessageAppended?.Invoke(appended);
+        }
+
+        if (round.Suspension != null)
+        {
+            // assistant 消息（含 ask_user 的 tool call）已经追加/落盘；不写 tool_result，
+            // 由 resume 在父 Agent 回答后补上。
+            Suspension = round.Suspension;
+            return false;
         }
 
         if (round.LoopDirective != PostLoopDirective.Continue)

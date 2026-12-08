@@ -32,18 +32,66 @@ namespace ShimmerChatLib.Generation
             _tools.Value.FirstOrDefault(t => t.TypeName == typeName);
 
         public IAutoCreateToolV2? CreateInstance(string typeName, PersistentEnv env)
-        {
-            var meta = FindByTypeName(typeName);
-            return meta == null ? null : CreateInstance(meta.Type, env);
-        }
+            => TryCreateInstance(typeName, env).Tool;
 
         public IAutoCreateToolV2? CreateInstance(Type type, PersistentEnv env)
-        {
-            var createMethod = type.GetMethod("Create",
-                BindingFlags.Public | BindingFlags.Static);
-            if (createMethod == null) return null;
+            => TryCreateInstance(type, env).Tool;
 
-            return (IAutoCreateToolV2)createMethod.Invoke(null, [env])!;
+        public ToolCreateResult TryCreateInstance(string typeName, PersistentEnv env)
+        {
+            var meta = FindByTypeName(typeName);
+            return meta == null
+                ? ToolCreateResult.TypeNotFound(typeName)
+                : TryCreateInstance(meta.Type, env);
+        }
+
+        public ToolCreateResult TryCreateInstance(Type type, PersistentEnv env)
+        {
+            ArgumentNullException.ThrowIfNull(type);
+            ArgumentNullException.ThrowIfNull(env);
+
+            if (!typeof(IAutoCreateToolV2).IsAssignableFrom(type))
+                return ToolCreateResult.NotAutoCreate(type);
+
+            // 精确匹配 static Create(PersistentEnv)，避免 AmbiguousMatch 或错误重载。
+            var createMethod = type.GetMethod(
+                "Create",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: [typeof(PersistentEnv)],
+                modifiers: null);
+
+            if (createMethod == null || !typeof(IAutoCreateToolV2).IsAssignableFrom(createMethod.ReturnType))
+                return ToolCreateResult.CreateFailed(new InvalidOperationException(
+                    $"'{type.FullName}.Create(PersistentEnv)' is missing or has a wrong return type."));
+
+            try
+            {
+                var created = createMethod.Invoke(null, [env]);
+                if (created is not IAutoCreateToolV2 tool)
+                    return ToolCreateResult.CreateFailed(new InvalidOperationException(
+                        $"'{type.FullName}.Create(PersistentEnv)' returned null or a non-IAutoCreateToolV2 value."));
+
+                return ToolCreateResult.Ok(tool);
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is CapabilityUnavailableException capability)
+            {
+                return ToolCreateResult.CapabilityMissing(capability);
+            }
+            catch (TargetInvocationException ex)
+            {
+                return ToolCreateResult.CreateFailed(ex.InnerException ?? ex);
+            }
+            catch (CapabilityUnavailableException capability)
+            {
+                return ToolCreateResult.CapabilityMissing(capability);
+            }
+            catch (Exception ex)
+            {
+                // 反射调用还可能抛 MethodAccess/参数绑定等异常；统一转成结构化失败，
+                // 由节点决定是跳过还是终止，不能把异常漏给管线。
+                return ToolCreateResult.CreateFailed(ex);
+            }
         }
 
         private static List<ToolMetadata> ScanAll(IPluginLoaderService pluginLoader, ILogger<ToolRegistry> logger)

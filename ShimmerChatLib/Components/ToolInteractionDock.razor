@@ -26,6 +26,10 @@
 				<div class="toolui-head">
 					<span class="toolui-title">@item.Request.Title</span>
 					<span class="toolui-head-meta">
+						@if (!string.IsNullOrEmpty(item.Request.SourceLabel))
+						{
+							<span class="toolui-source">@item.Request.SourceLabel</span>
+						}
 						@if (Remaining(item) is { } remaining)
 						{
 							<span class="toolui-countdown">@remaining</span>
@@ -108,6 +112,15 @@
 			color: var(--su-text-0);
 			font-size: var(--su-font-base);
 			word-break: break-word;
+		}
+		.toolui-source {
+			flex-shrink: 0;
+			max-width: 220px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font-size: var(--su-font-xs);
+			color: var(--su-text-2);
 		}
 		.toolui-badge {
 			flex-shrink: 0;

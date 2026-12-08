@@ -87,9 +87,9 @@ namespace ShimmerChat.Singletons
         }
 
         /// <summary>
-        /// 流式生成 AI 响应
+        /// 流式生成 AI 响应（默认用户来源，保持旧调用方行为）。
         /// </summary>
-        public async Task GenerateStreamAsync(
+        public Task GenerateStreamAsync(
             Agent agent,
             Chat chat,
             Func<ResponseEx, Task> onStreamDelta,
@@ -98,12 +98,45 @@ namespace ShimmerChat.Singletons
             Func<Task>? onPostGenerationStarted = null,
             PipelineTreeOverrides? overrides = null,
             CancellationToken cancellationToken = default)
+            => GenerateStreamAsync(
+                agent, chat, onStreamDelta, onAssistantComplete,
+                onMessagesCommitted, onPostGenerationStarted,
+                GenerationInvocation.ForUser(chat, agent), overrides, cancellationToken);
+
+        /// <summary>
+        /// 流式生成 AI 响应。Invocation/Context 在整个生成期间复用，
+        /// 不会按轮重建能力集或资源袋。
+        /// </summary>
+        public async Task GenerateStreamAsync(
+            Agent agent,
+            Chat chat,
+            Func<ResponseEx, Task> onStreamDelta,
+            Func<ResponseEx, Task> onAssistantComplete,
+            Func<IReadOnlyList<Message>, Task>? onMessagesCommitted,
+            Func<Task>? onPostGenerationStarted,
+            GenerationInvocation invocation,
+            PipelineTreeOverrides? overrides = null,
+            CancellationToken cancellationToken = default)
         {
-            var env = await BuildEnvironment(agent, chat, cancellationToken, overrides);
+            ArgumentNullException.ThrowIfNull(invocation);
+
+            var context = invocation.Context ?? BuildContext(invocation);
+
+            PreGenerationEnv env;
+            try
+            {
+                env = await BuildEnvironment(agent, chat, context, cancellationToken, overrides);
+            }
+            catch
+            {
+                // 前生成树可能在抛错前已经登记了资源；构造失败也必须释放。
+                await DisposeGenerationResourcesAsync(context);
+                throw;
+            }
 
             try
             {
-                var host = new MainLoopHost(this, agent, chat, env,
+                var host = new MainLoopHost(this, agent, chat, context, env,
                     onStreamDelta, onAssistantComplete, onMessagesCommitted,
                     onPostGenerationStarted, overrides, cancellationToken);
 
@@ -130,21 +163,29 @@ namespace ShimmerChat.Singletons
             finally
             {
                 // 释放本次生成注册的会话级资源（本地进程句柄 / HTTP 会话等）。
-                await DisposeGenerationResourcesAsync(env.Persistent);
+                // Context 按生成复用，因此这里释放的是整次生成的资源，而不是第 0 轮的资源。
+                await DisposeGenerationResourcesAsync(context);
             }
         }
 
         /// <summary>
-        /// 释放前生成节点在 <see cref="PersistentEnv"/> 上注册的会话级资源。
+        /// 构造本次生成的能力上下文。用户来源默认注入 UI 交互能力；
+        /// Provider 来源默认没有交互能力，由 Contributor 自行追加。
+        /// </summary>
+        private GenerationContext BuildContext(GenerationInvocation invocation)
+            => GenerationContextFactory.CreateForHost(invocation, _toolInteractions);
+
+        /// <summary>
+        /// 释放前生成节点在 <see cref="GenerationContext"/> 上注册的会话级资源。
         /// 释放失败不能中断已经完成的生成，但必须记录（不静默吞掉）。
         /// </summary>
-        private async Task DisposeGenerationResourcesAsync(PersistentEnv persistent)
+        private async Task DisposeGenerationResourcesAsync(GenerationContext context)
         {
-            if (persistent.Resources.Count == 0) return;
+            if (context.Resources.Count == 0) return;
 
             try
             {
-                await persistent.Resources.DisposeAsync();
+                await context.Resources.DisposeAsync();
             }
             catch (Exception ex)
             {
@@ -173,13 +214,41 @@ namespace ShimmerChat.Singletons
         }
 
         /// <summary>
-        /// 构建生成环境：执行前生成树 + 加载历史消息。
-        /// overrides 非空时用其前生成树 JSON 替代 Agent 的设置（生成提供器场景）。
+        /// 构建生成环境（默认用户来源，保持旧调用方行为）。
         /// </summary>
         public async Task<PreGenerationEnv> BuildEnvironment(
             Agent agent, Chat chat, CancellationToken ct,
             PipelineTreeOverrides? overrides = null)
         {
+            var invocation = GenerationInvocation.ForUser(chat, agent);
+            var context = BuildContext(invocation);
+            try
+            {
+                return await BuildEnvironment(agent, chat, context, ct, overrides);
+            }
+            catch
+            {
+                await DisposeGenerationResourcesAsync(context);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 用已构造的 GenerationContext 构建环境。同一生成的所有轮次必须传入同一个 Context。
+        /// </summary>
+        public async Task<PreGenerationEnv> BuildEnvironment(
+            Agent agent, Chat chat, GenerationContext context, CancellationToken ct,
+            PipelineTreeOverrides? overrides = null)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            // 旧工具仍读 Interactions 字段：只在用户来源且确实有 UI 能力时填充；
+            // Provider/子代理来源不填，避免旧工具绕过能力集。
+            var legacyInteractions = context.Descriptor.Origin == GenerationOrigin.User
+                && context.Capabilities.Has<IUserInteractionCapability>()
+                    ? _toolInteractions
+                    : null;
+
             var persistent = new PersistentEnv
             {
                 KVData = _kvData,
@@ -189,12 +258,13 @@ namespace ShimmerChat.Singletons
                 DebugOutput = _debugOutput,
                 PostGenerationManager = _postManager,
                 ImageAttachments = _imageAttachments,
-                Interactions = _toolInteractions,
+                Interactions = legacyInteractions,
                 VectorStore = _vectorStore,
                 Chat = chat,
                 Agent = agent,
                 MessageStore = _messageStore,
-                Services = _services
+                Services = _services,
+                Context = context
             };
 
             PreGenerationNodeWrapper rootNode;
@@ -233,8 +303,8 @@ namespace ShimmerChat.Singletons
             if (lastMsg?.IsContinuation == true)
                 env.Transient.SharedState["IsContinuation"] = true;
 
-            var context = new PreNodeExecutionContext(env, ct);
-            var result = await rootNode.ExecuteAsync(context);
+            var nodeContext = new PreNodeExecutionContext(env, ct);
+            var result = await rootNode.ExecuteAsync(nodeContext);
             if (!result.Success)
                 throw new InvalidOperationException(
                     $"Generation tree execution failed. Node: '{result.NodeName}' ({result.NodeId}). {result.Message}");
@@ -263,6 +333,7 @@ namespace ShimmerChat.Singletons
             private readonly GenerationManagerV2 _manager;
             private readonly Agent _agent;
             private readonly Chat _chat;
+            private readonly GenerationContext _context;
             private PreGenerationEnv _env;
             private readonly Func<ResponseEx, Task> _onStreamDelta;
             private readonly Func<ResponseEx, Task> _onAssistantComplete;
@@ -280,6 +351,7 @@ namespace ShimmerChat.Singletons
                 GenerationManagerV2 manager,
                 Agent agent,
                 Chat chat,
+                GenerationContext context,
                 PreGenerationEnv env,
                 Func<ResponseEx, Task> onStreamDelta,
                 Func<ResponseEx, Task> onAssistantComplete,
@@ -291,6 +363,7 @@ namespace ShimmerChat.Singletons
                 _manager = manager;
                 _agent = agent;
                 _chat = chat;
+                _context = context;
                 _env = env;
                 _onStreamDelta = onStreamDelta;
                 _onAssistantComplete = onAssistantComplete;
@@ -334,6 +407,14 @@ namespace ShimmerChat.Singletons
 
                 var result = await RunPostPipelineAsync(fullResponse, current, ct);
 
+                if (result.Suspension != null)
+                {
+                    // 主流程没有父 Agent 可以恢复；Suspended 出现在这里属于契约违约。
+                    throw new InvalidOperationException(
+                        "The main generation cannot suspend for an interaction. " +
+                        "ToolResultStatus.Suspended is only valid inside a subagent continuation loop.");
+                }
+
                 fullResponse.Body = result.ResponseMessage;
                 await _onAssistantComplete(fullResponse);
 
@@ -361,7 +442,7 @@ namespace ShimmerChat.Singletons
 
                 // 重建前生成环境：AppendChatMessagesNode 等节点实时读取 Chat.Messages，
                 // 因此上一轮节点追加的消息会自动进入下一轮上下文
-                _env = await _manager.BuildEnvironment(_agent, _chat, ct, _overrides);
+                _env = await _manager.BuildEnvironment(_agent, _chat, _context, ct, _overrides);
                 _env.Transient.SharedState = _loopState;
                 return true;
             }

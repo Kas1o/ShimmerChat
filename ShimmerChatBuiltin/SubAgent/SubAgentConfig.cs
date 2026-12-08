@@ -1,3 +1,5 @@
+using ShimmerChatLib.Generation;
+
 namespace ShimmerChatBuiltin.SubAgent
 {
     public class SubAgentConfig
@@ -7,6 +9,12 @@ namespace ShimmerChatBuiltin.SubAgent
         public bool UseSharedPreset { get; set; } = true;
         public string ModifierPresetId { get; set; } = "";
         public string OutputMode { get; set; } = "LastMessage";
+
+        /// <summary>
+        /// 子代理边界的交互能力策略。默认 None（保持旧行为）；Consume 只支持 subagent_call，
+        /// 会挂起子代理并由父 Agent 通过 subagent_resume 回答。
+        /// </summary>
+        public CapabilityPolicy InteractionPolicy { get; set; } = CapabilityPolicy.None;
 
         /// <summary>
         /// 是否在 <c>subagent_call</c> 的工具返回里附带子代理的思考内容（信封的 <c>thinking</c> 数组）。
@@ -42,6 +50,7 @@ namespace ShimmerChatBuiltin.SubAgent
             IncludeThinking = IncludeThinking,
             ModifierTreeJson = ModifierTreeJson,
             PostGenerationTreeJson = PostGenerationTreeJson,
+            InteractionPolicy = InteractionPolicy,
             Pinned = Pinned
         };
     }

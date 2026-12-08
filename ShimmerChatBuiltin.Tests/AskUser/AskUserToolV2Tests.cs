@@ -49,9 +49,19 @@ public class AskUserToolV2Tests
         public event Action<Guid>? PendingChanged { add { } remove { } }
     }
 
-    private static PersistentEnv Env(IToolInteractionService? interactions)
+    private static PersistentEnv Env(
+        IToolInteractionService? interactions,
+        IUserInteractionCapability? capability = null)
     {
         var chat = new Chat { Name = "TestChat" };
+        var builder = new EnvironmentCapabilityBuilder();
+        if (capability != null)
+            builder.Add<IUserInteractionCapability>(capability);
+        else if (interactions != null)
+        {
+            builder.Add<IUserInteractionCapability>(
+                new HostUiInteractionCapability(interactions, chat.Guid));
+        }
 
         return new PersistentEnv
         {
@@ -62,9 +72,18 @@ public class AskUserToolV2Tests
             DebugOutput = Mock.Of<IDebugOutputService>(),
             Chat = chat,
             Agent = Agent.Create("TestAgent", ""),
-            Interactions = interactions
+            Interactions = interactions,
+            Context = new GenerationContext
+            {
+                Descriptor = new GenerationEnvironmentDescriptor(
+                    GenerationOrigin.Test, chat.Guid, Guid.Empty, DisplayName: "ask_user test"),
+                Capabilities = builder.Build()
+            }
         };
     }
+
+    private static AskUserToolV2 CreateTool(PersistentEnv env)
+        => (AskUserToolV2)AskUserToolV2.Create(env);
 
     private static ToolInvocationContext Invocation(string json) => new()
     {
@@ -75,22 +94,36 @@ public class AskUserToolV2Tests
     };
 
     [Fact]
-    public async Task WithoutInteractionChannel_FailsImmediately()
+    public async Task SuspendingCapability_ReturnsSuspendedResult()
     {
-        var tool = new AskUserToolV2(Env(null));
+        var tool = CreateTool(Env(null, new SuspendingInteractionCapability()));
+
+        tool.CanSuspend.Should().BeTrue();
 
         var result = await tool.ExecuteAsync(
-            Invocation("""{"question":"Continue?"}"""), CancellationToken.None);
+            Invocation("""{"question":"Continue?","timeout_seconds":30}"""), CancellationToken.None);
 
-        result.Status.Should().Be(ToolResultStatus.Failed);
-        result.ErrorCode.Should().Be(ToolErrorCodes.InteractionUnavailable);
+        result.Status.Should().Be(ToolResultStatus.Suspended);
+        result.Suspension.Should().NotBeNull();
+        result.Suspension!.ToolCallId.Should().Be("call-1");
+        result.Suspension.Request.Title.Should().Be("Continue?");
+        result.Suspension.RequestedTimeout.Should().Be(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public void WithoutInteractionChannel_FailsAtConstruction()
+    {
+        var act = () => CreateTool(Env(null));
+
+        act.Should().Throw<CapabilityUnavailableException>()
+            .Which.CapabilityType.Should().Be(typeof(IUserInteractionCapability));
     }
 
     [Fact]
     public async Task MissingQuestion_IsReportedAsInvalidArguments()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(Invocation("""{"question":"   "}"""), CancellationToken.None);
 
@@ -102,7 +135,7 @@ public class AskUserToolV2Tests
     [Fact]
     public async Task InvalidJson_IsReportedAsInvalidArguments()
     {
-        var tool = new AskUserToolV2(Env(new StubInteractions()));
+        var tool = CreateTool(Env(new StubInteractions()));
 
         var result = await tool.ExecuteAsync(Invocation("not json"), CancellationToken.None);
 
@@ -114,7 +147,7 @@ public class AskUserToolV2Tests
     public async Task AnsweredOutcome_BecomesModelReadableJson()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(
             Invocation("""{"question":"Which one?","options":["A","B"]}"""), CancellationToken.None);
@@ -134,7 +167,7 @@ public class AskUserToolV2Tests
     {
         var interactions = new StubInteractions();
         interactions.Result = () => new ToolInteractionResult { Outcome = ToolInteractionOutcome.Skipped };
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(
             Invocation("""{"question":"Pick","options":"red\ngreen, blue"}"""), CancellationToken.None);
@@ -153,7 +186,7 @@ public class AskUserToolV2Tests
         {
             Result = () => throw new OperationCanceledException()
         };
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             tool.ExecuteAsync(Invocation("""{"question":"Continue?"}"""), CancellationToken.None));
@@ -163,7 +196,7 @@ public class AskUserToolV2Tests
     public async Task TimeoutArgument_IsForwardedToTheInteraction()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         await tool.ExecuteAsync(
             Invocation("""{"question":"Which one?","options":["A"],"timeout_seconds":30}"""),
@@ -176,7 +209,7 @@ public class AskUserToolV2Tests
     public async Task MissingOrZeroTimeout_MeansWaitIndefinitely()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         await tool.ExecuteAsync(Invocation("""{"question":"Q"}"""), CancellationToken.None);
         interactions.LastTimeout.Should().BeNull();
@@ -189,7 +222,7 @@ public class AskUserToolV2Tests
     public async Task NegativeTimeout_IsReportedAsInvalidArguments()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(
             Invocation("""{"question":"Q","timeout_seconds":-5}"""), CancellationToken.None);
@@ -203,7 +236,7 @@ public class AskUserToolV2Tests
     public async Task ExcessiveTimeout_IsRejectedInsteadOfSilentlyClamped()
     {
         var interactions = new StubInteractions();
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(
             Invocation("""{"question":"Q","timeout_seconds":86400}"""), CancellationToken.None);
@@ -220,7 +253,7 @@ public class AskUserToolV2Tests
         {
             Result = () => new ToolInteractionResult { Outcome = ToolInteractionOutcome.TimedOut }
         };
-        var tool = new AskUserToolV2(Env(interactions));
+        var tool = CreateTool(Env(interactions));
 
         var result = await tool.ExecuteAsync(
             Invocation("""{"question":"Q","timeout_seconds":10}"""), CancellationToken.None);

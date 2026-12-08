@@ -45,11 +45,46 @@ namespace ShimmerChatBuiltin.ToolManage
             foreach (var typeName in preset.EnabledToolTypeNames)
             {
                 var meta = context.Env.Persistent.ToolRegistry.FindByName(typeName);
-                if (meta == null) continue;
+                if (meta == null)
+                {
+                    // 插件被移除时预设里可能残留工具名：跳过但必须留痕，不能静默。
+                    context.Env.Persistent.DebugOutput.Write("ToolPresetNode", "ToolSet",
+                        $"[{context.CurrentNodeName}] tool '{typeName}' is not registered; skipped.");
+                    continue;
+                }
 
-                var tool = context.Env.Persistent.ToolRegistry.CreateInstance(meta.Type, context.Env.Persistent);
-                if (tool != null)
-                    context.Env.Transient.Tools.Add(tool);
+                var created = context.Env.Persistent.ToolRegistry.TryCreateInstance(
+                    meta.Type, context.Env.Persistent);
+
+                switch (created.Status)
+                {
+                    case ToolCreateStatus.Ok when created.Tool != null:
+                        context.Env.Transient.Tools.Add(created.Tool);
+                        break;
+
+                    case ToolCreateStatus.CapabilityUnavailable:
+                    {
+                        var capability = created.MissingCapability;
+                        var capabilityName = capability == null
+                            ? "unknown"
+                            : capability.NameKey != null
+                                ? loc[capability.NameKey]
+                                : capability.Id;
+
+                        return Task.FromResult(NodeResult.Failure(
+                            NodeErrorCodes.ToolCapabilityUnavailable,
+                            loc.Format("node_err.tool_preset_capability_unavailable",
+                                loc[meta.NameKey], capabilityName,
+                                context.Env.Persistent.Environment.Display),
+                            details: created.Error?.ToString()));
+                    }
+
+                    default:
+                        return Task.FromResult(NodeResult.Failure(
+                            NodeErrorCodes.ToolNotFound,
+                            loc.Format("node_err.tool_preset_create_failed", loc[meta.NameKey]),
+                            details: created.Error?.ToString()));
+                }
             }
 
             return Task.FromResult(NodeResult.SuccessResult());

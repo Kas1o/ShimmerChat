@@ -328,8 +328,13 @@ namespace ShimmerChat.Singletons
 
             var chatGuidStr = chat.Guid.ToString();
             var session = _sessionService.GetOrCreateSession(chatGuidStr, agent.Guid.ToString());
+            var invocation = GenerationInvocation.ForProvider(
+                chat, agent, evt.Id, evt.Name,
+                sourceProvider as IEnvironmentCapabilityContributor);
+
             _sessionService.StartGeneration(session, agent, chat,
-                throwExceptionInsteadOfPopup: true, overrides: overrides, externalCt: ct);
+                throwExceptionInsteadOfPopup: true, overrides: overrides, externalCt: ct,
+                invocation: invocation);
 
             var running = session.RunningTask;
             if (running != null)

@@ -13,11 +13,14 @@ namespace ShimmerChatBuiltin.AskUser
     /// <see cref="OperationCanceledException"/>，由执行节点中止本轮，不写伪造结果。
     /// </para>
     /// <para>
-    /// 没有可展示交互的上下文（例如子代理的虚拟会话）会立刻返回
-    /// <see cref="ToolErrorCodes.InteractionUnavailable"/>，绝不无声空等。
+    /// 构造期通过 <see cref="PersistentEnv.Capabilities"/> 取得 <see cref="IUserInteractionCapability"/>；
+    /// 没有能力时工具不会被创建，执行节点返回 <c>TOOL_CAPABILITY_UNAVAILABLE</c>，不会进入模型工具列表。
+    /// Consume 子代理拿到的是 <see cref="ISuspendingInteractionCapability"/>：请求返回 Suspended，
+    /// 工具转成 <see cref="ToolResultStatus.Suspended"/>，由子代理 loop 挂起、父 Agent 通过
+    /// <c>subagent_resume</c> 回答，绝不在工具内伪造答案或空等。
     /// </para>
     /// </summary>
-    public class AskUserToolV2 : IAutoCreateToolV2, IToolV3
+    public class AskUserToolV2 : IAutoCreateToolV2, IToolV3, ISuspendableTool
     {
         /// <summary>选项上限：防止模型把整篇文章塞进单选列表。</summary>
         private const int MaxOptions = 12;
@@ -26,17 +29,26 @@ namespace ShimmerChatBuiltin.AskUser
         private const int MaxTimeoutSeconds = 3600;
 
         private readonly PersistentEnv _env;
+        private readonly IUserInteractionCapability _interactions;
 
         public static string NameKey => "tool.ask_user";
         public static string DescriptionKey => "tool.ask_user.desc";
         public static string[] CategoryKeys => ["category.tool", "category.general"];
 
-        public AskUserToolV2(PersistentEnv env)
+        public AskUserToolV2(PersistentEnv env, IUserInteractionCapability interactions)
         {
-            _env = env;
+            _env = env ?? throw new ArgumentNullException(nameof(env));
+            _interactions = interactions ?? throw new ArgumentNullException(nameof(interactions));
         }
 
-        public static IAutoCreateToolV2 Create(PersistentEnv env) => new AskUserToolV2(env);
+        public static IAutoCreateToolV2 Create(PersistentEnv env)
+            => new AskUserToolV2(env, env.Capabilities.Require<IUserInteractionCapability>());
+
+        /// <summary>
+        /// Consume 策略下能力是 SuspendingInteractionCapability：ask_user 会返回 Suspended，
+        /// 执行节点必须把子代理 loop 停下，交给父 Agent 回答后恢复。
+        /// </summary>
+        public bool CanSuspend => _interactions is ISuspendingInteractionCapability;
 
         public Tool GetDefinition() => new()
         {
@@ -81,16 +93,6 @@ namespace ShimmerChatBuiltin.AskUser
 
         public async Task<ToolResult> ExecuteAsync(ToolInvocationContext context, CancellationToken ct)
         {
-            var interactions = _env.Interactions;
-            if (interactions == null)
-            {
-                // 虚拟会话（子代理）没有界面可展示问题：明确失败，让模型改用文字提问
-                _env.DebugOutput.Write("AskUserTool", "Interaction",
-                    $"Chat {_env.ChatGuid}: ask_user invoked without an interaction channel; returning unavailable.");
-                return ToolResult.Fail(ToolErrorCodes.InteractionUnavailable,
-                    "This context cannot show questions to a user. Ask the question in plain text instead.");
-            }
-
             if (!context.TryGetArguments<AskUserArguments>(out var args, out var argumentError) || args == null)
                 return ToolResult.Fail(ToolErrorCodes.InvalidArguments, argumentError ?? "Invalid arguments.");
 
@@ -113,11 +115,23 @@ namespace ShimmerChatBuiltin.AskUser
 
             // 无超时（默认）：等待的终点是"用户回答 / 跳过 / 生成被取消"三者之一。
             // 有超时：到点后返回 timed_out，本轮 loop 继续。
-            var result = await interactions.RequestAsync(_env.ChatGuid, request, timeout, ct);
+            var result = await _interactions.RequestAsync(request, timeout, ct);
 
             _env.DebugOutput.Write("AskUserTool", "Interaction",
                 $"Chat {_env.ChatGuid}: ask_user finished with '{result.Outcome}' " +
                 $"(timeout: {(timeout is { } t ? $"{t.TotalSeconds:0}s" : "none")}).");
+
+            if (result.Outcome == ToolInteractionOutcome.Suspended)
+            {
+                // Consume：不在工具内等待；把控制权交回子代理 loop，由父 Agent 回答后恢复。
+                return ToolResult.Suspend(new ToolSuspension
+                {
+                    ToolCallId = context.ToolCallId,
+                    ToolName = "ask_user",
+                    Request = request,
+                    RequestedTimeout = timeout
+                });
+            }
 
             return ToolResult.Ok(result.ToModelJson());
         }

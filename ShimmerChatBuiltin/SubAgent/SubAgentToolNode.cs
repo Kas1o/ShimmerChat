@@ -55,9 +55,12 @@ namespace ShimmerChatBuiltin.SubAgent
                     kvData,
                     p.ToolRegistry, p.ChatGuid, p.AgentGuid,
                     p.Serializer, p.LocService, p.DebugOutput,
-                    p.PostGenerationManager, p.Services);
+                    p.PostGenerationManager, p.Services, p.Context);
                 context.Env.Transient.Tools.Add(tool);
             }
+
+            if (context.Env.Transient.Tools.OfType<SubAgentResumeToolV2>().FirstOrDefault() == null)
+                context.Env.Transient.Tools.Add(new SubAgentResumeToolV2(tool));
 
             tool.AddSubAgent(config, new SubAgentToolOptions
             {

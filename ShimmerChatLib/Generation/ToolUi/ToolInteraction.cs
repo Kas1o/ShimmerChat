@@ -26,6 +26,33 @@ namespace ShimmerChatLib.Generation.ToolUi
 
         /// <summary>传给自定义视图的额外数据（可空）。</summary>
         public JObject? Payload { get; init; }
+
+        /// <summary>
+        /// 来源标签（如子代理名）。由转发能力追加，界面用于说明"谁在提问"。
+        /// 这是展示信息，不参与能力判断。
+        /// </summary>
+        public string? SourceLabel { get; init; }
+
+        /// <summary>复制请求并追加一层来源标签；转发能力使用。</summary>
+        public ToolInteractionRequest WithSource(string sourceLabel)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(sourceLabel);
+
+            var combined = string.IsNullOrWhiteSpace(SourceLabel)
+                ? sourceLabel.Trim()
+                : $"{SourceLabel} / {sourceLabel.Trim()}";
+
+            return new ToolInteractionRequest
+            {
+                ToolName = ToolName,
+                Title = Title,
+                Message = Message,
+                Form = Form,
+                ViewId = ViewId,
+                Payload = Payload,
+                SourceLabel = combined
+            };
+        }
     }
 
     /// <summary>一次交互的最终结局。四路竞态（提交 / 跳过 / 超时 / 取消）里只有一路胜出。</summary>
@@ -41,7 +68,13 @@ namespace ShimmerChatLib.Generation.ToolUi
         TimedOut = 2,
 
         /// <summary>生成被取消（用户停止 / 宿主中止）。工具应以异常形式感知，通常看不到这个值。</summary>
-        Cancelled = 3
+        Cancelled = 3,
+
+        /// <summary>
+        /// 子代理的 Consume 策略：请求被挂起，交回父 Agent。不是最终交互结果，
+        /// 由 ask_user 转成 ToolResult.Suspended；父 Agent 回答后通过 subagent_resume 恢复。
+        /// </summary>
+        Suspended = 4
     }
 
     /// <summary>
@@ -68,6 +101,7 @@ namespace ShimmerChatLib.Generation.ToolUi
                     ToolInteractionOutcome.Answered => "answered",
                     ToolInteractionOutcome.Skipped => "skipped",
                     ToolInteractionOutcome.TimedOut => "timed_out",
+                    ToolInteractionOutcome.Suspended => "suspended",
                     _ => "cancelled"
                 }
             };

@@ -11,7 +11,14 @@ namespace ShimmerChatLib.Generation
         Completed = 0,
 
         /// <summary>执行失败（参数非法、服务不可用等预期内错误）。</summary>
-        Failed = 1
+        Failed = 1,
+
+        /// <summary>
+        /// 执行被挂起（子代理 Consume 交互）。不是最终结果：执行节点必须把
+        /// <see cref="ToolResult.Suspension"/> 交给宿主，由父 Agent 回答后恢复。
+        /// 只有支持 continuation 的子代理 loop 能消费它；其他边界必须显式拒绝。
+        /// </summary>
+        Suspended = 2
     }
 
     /// <summary>
@@ -41,6 +48,12 @@ namespace ShimmerChatLib.Generation
         /// <summary>失败的技术细节，由节点写进 DebugOutput，不塞给模型。</summary>
         public string? Details { get; init; }
 
+        /// <summary>
+        /// 挂起控制信号（仅 <see cref="ToolResultStatus.Suspended"/> 时有值）。
+        /// 它不写进对话；执行节点把子代理 loop 停下并交给父 Agent。
+        /// </summary>
+        public ToolSuspension? Suspension { get; init; }
+
         public static ToolResult Ok(string? content = null, IReadOnlyList<MessageImage>? images = null) => new()
         {
             Status = ToolResultStatus.Completed,
@@ -54,6 +67,14 @@ namespace ShimmerChatLib.Generation
             ErrorCode = code,
             ErrorMessage = message,
             Details = details
+        };
+
+        /// <summary>创建挂起结果。只允许可挂起工具在支持 continuation 的子代理 loop 中返回。</summary>
+        public static ToolResult Suspend(ToolSuspension suspension) => new()
+        {
+            Status = ToolResultStatus.Suspended,
+            Content = string.Empty,
+            Suspension = suspension ?? throw new ArgumentNullException(nameof(suspension))
         };
     }
 
@@ -103,5 +124,11 @@ namespace ShimmerChatLib.Generation
 
         /// <summary>工具依赖的宿主服务（节点目录、序列化器、界面注册表等）在当前上下文不可用。</summary>
         public const string HostServiceUnavailable = "TOOL_HOST_SERVICE_UNAVAILABLE";
+
+        /// <summary>
+        /// 当前执行边界不能挂起（多工具调用同轮、CodeAct 脚本、非 subagent_call 路径）。
+        /// 必须显式失败，不能把 Suspended 当成功或静默丢弃。
+        /// </summary>
+        public const string SuspensionUnsupported = "TOOL_SUSPENSION_UNSUPPORTED";
     }
 }

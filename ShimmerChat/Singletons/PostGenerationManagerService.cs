@@ -81,6 +81,20 @@ namespace ShimmerChat.Singletons
                     return Fail(responseMessage, env, result.Code ?? NodeErrorCodes.CommonError, result.Message);
                 }
 
+                // 子代理 Consume 挂起：不是失败，也不是普通完成。把控制信号原样交给 SubAgentToolV2。
+                if (env.Suspension != null)
+                {
+                    return new PostPipelineResult
+                    {
+                        Success = true,
+                        ResponseMessage = env.ResponseMessage,
+                        LoopDirective = PostLoopDirective.Stop,
+                        ToolCallsHandled = env.ToolCallsHandled,
+                        ChatMutated = env.ChatMutated,
+                        Suspension = env.Suspension
+                    };
+                }
+
                 // ResponseText 是本轮输出的权威来源；SetResponse 会同时替换 ResponseMessage
                 env.ResponseMessage.Content = env.ResponseText;
                 return new PostPipelineResult

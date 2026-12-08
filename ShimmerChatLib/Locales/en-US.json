@@ -1,4 +1,5 @@
 {
+  "capability.user_interaction": "User interaction",
   "category.file_system": "File System",
   "category.read_write": "Read & Write",
   "category.browse": "Browse",

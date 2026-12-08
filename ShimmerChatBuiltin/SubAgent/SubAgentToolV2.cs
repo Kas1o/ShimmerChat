@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using SharperLLM.FunctionCalling;
 using SharperLLM.Util;
 using ShimmerChatBuiltin.SubAgent.Sessions;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
+using ShimmerChatLib.Generation.ToolUi;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.SubAgent
@@ -38,6 +40,8 @@ namespace ShimmerChatBuiltin.SubAgent
             public const string NoApi = "NO_API";
             public const string TreeFailed = "TREE_FAILED";
             public const string LoopFailed = "LOOP_FAILED";
+            public const string CapabilityUnavailable = "CAPABILITY_UNAVAILABLE";
+            public const string SessionWaitingForInput = "SESSION_WAITING_FOR_INPUT";
 
             /// <summary>调用被用户 / 宿主取消（会话状态留痕用，不作为工具结果返回）。</summary>
             public const string Cancelled = "CANCELLED";
@@ -52,6 +56,7 @@ namespace ShimmerChatBuiltin.SubAgent
         private readonly IDebugOutputService _debugOutput;
         private readonly IPostGenerationManagerService? _postGenerationManager;
         private readonly IServiceProvider? _services;
+        private readonly GenerationContext _parentContext;
 
         private readonly List<SubAgentEntry> _entries = new();
 
@@ -66,7 +71,8 @@ namespace ShimmerChatBuiltin.SubAgent
             IPreGenerationNodeSerializer serializer, ILocService locService,
             IDebugOutputService debugOutput,
             IPostGenerationManagerService? postGenerationManager = null,
-            IServiceProvider? services = null)
+            IServiceProvider? services = null,
+            GenerationContext? parentContext = null)
         {
             _kvData = kvData;
             _toolRegistry = toolRegistry;
@@ -77,6 +83,7 @@ namespace ShimmerChatBuiltin.SubAgent
             _debugOutput = debugOutput;
             _postGenerationManager = postGenerationManager;
             _services = services;
+            _parentContext = parentContext ?? GenerationContext.CreateEmpty();
         }
 
         /// <summary>注册一个 SubAgent 配置（使用继承父级身份的默认选项）。</summary>
@@ -112,6 +119,8 @@ namespace ShimmerChatBuiltin.SubAgent
                       + "'session_id' and 'output' (plus 'thinking' when that sub-agent is configured to return it); "
                       + "to continue the same conversation (keeping its history), pass that 'session_id' back. "
                       + "Omit 'session_id' to start a new session. "
+                      + "If the result has status='waiting_for_input', the sub-agent is suspended: call "
+                      + "subagent_resume with the same session_id, interaction_id and an answer (or ask_user first). "
                       + $"Available sub-agents: {string.Join(", ", names)}"
                     : "Invoke a registered sub-agent. (None registered yet.)",
                 parameters =
@@ -207,6 +216,18 @@ namespace ShimmerChatBuiltin.SubAgent
                         $"'{config.Name}' ({config.Guid}). Omit session_id to start a new session."));
                 }
 
+                if (scope.Session.Status == SubAgentSessionStatus.WaitingForInput)
+                {
+                    var waitingSessionId = scope.Session.Id;
+                    var pending = scope.Session.PendingInteraction;
+                    scope.Dispose();
+                    return OkEnvelope(ErrorEnvelope(waitingSessionId, config.Name,
+                        ErrorCodes.SessionWaitingForInput,
+                        "This session is waiting for input. Call subagent_resume with " +
+                        $"session_id='{waitingSessionId}', interaction_id='{pending?.InteractionId}', and an answer.",
+                        null));
+                }
+
                 // 续聊：本次 task 作为新的用户消息追加到会话历史
                 scope.Append(SubAgentSessionMessages.FromPrompt(
                     new ChatMessage { Content = task }, PromptBuilder.From.user));
@@ -217,7 +238,9 @@ namespace ShimmerChatBuiltin.SubAgent
                     _kvData, _debugOutput, config,
                     SubAgentSession.BuildTitle(args.title, task),
                     SubAgentSessionMessages.FromPrompt(new ChatMessage { Content = task }, PromptBuilder.From.user),
-                    _chatGuid, _agentGuid);
+                    _chatGuid, _agentGuid,
+                    options: entry.Options,
+                    interactionPolicy: config.InteractionPolicy);
 
                 if (started.Scope == null)
                     return OkEnvelope(ErrorEnvelope(null, config.Name, ErrorCodes.SessionStoreError,
@@ -231,7 +254,14 @@ namespace ShimmerChatBuiltin.SubAgent
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    return await RunAsync(scope, entry, rootNode, ct);
+                    // 会话创建时固化的策略/作用域优先，保证续聊与 resume 的语义一致。
+                    return await RunAsync(scope, entry, rootNode, ct,
+                        new SubAgentToolOptions
+                        {
+                            SharedChatGuid = scope.Session.SharedChatGuid,
+                            SharedAgentGuid = scope.Session.SharedAgentGuid
+                        },
+                        scope.Session.InteractionPolicy);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -243,18 +273,238 @@ namespace ShimmerChatBuiltin.SubAgent
             }
         }
 
+        /// <summary>
+        /// 恢复一个 WaitingForInput 的子代理：把父 Agent 的答案写成 ask_user 的 tool_result，
+        /// 清除 pending，重新进入子代理 loop。
+        /// </summary>
+        public async Task<ToolResult> ResumeAsync(
+            string? sessionIdText, string? interactionIdText, JObject? answer,
+            string? outcome, string? reason, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (!Guid.TryParse(sessionIdText, out var sessionId))
+                return OkEnvelope(ErrorEnvelope(null, null, ErrorCodes.InvalidSessionId,
+                    $"session_id '{sessionIdText}' is not a valid GUID."));
+
+            if (!Guid.TryParse(interactionIdText, out var interactionId))
+                return OkEnvelope(ErrorEnvelope(sessionId, null, ErrorCodes.InvalidArguments,
+                    $"interaction_id '{interactionIdText}' is not a valid GUID."));
+
+            var opened = SubAgentSessionStore.Open(_kvData, _debugOutput, sessionId);
+            if (opened.Status == SubAgentSessionLoadStatus.NotFound)
+                return OkEnvelope(ErrorEnvelope(sessionId, null, ErrorCodes.SessionNotFound,
+                    $"Session '{sessionId}' was not found."));
+            if (opened.Scope == null)
+                return OkEnvelope(ErrorEnvelope(sessionId, null, ErrorCodes.SessionStoreError,
+                    $"Session '{sessionId}' could not be loaded: {opened.Error}"));
+
+            using var scope = opened.Scope;
+            var session = scope.Session;
+
+            if (session.Status != SubAgentSessionStatus.WaitingForInput)
+                return OkEnvelope(ErrorEnvelope(session.Id, session.ConfigName,
+                    ErrorCodes.SessionWaitingForInput,
+                    $"Session '{session.Id}' is not waiting for input (status: {StatusText(session.Status)})."));
+
+            var pending = session.PendingInteraction;
+            if (pending == null || pending.InteractionId != interactionId)
+            {
+                return OkEnvelope(ErrorEnvelope(session.Id, session.ConfigName,
+                    ErrorCodes.InvalidArguments,
+                    $"interaction_id '{interactionId}' does not match the pending interaction."));
+            }
+
+            if (session.ParentChatGuid is { } parentChat && parentChat != _chatGuid)
+                return OkEnvelope(ErrorEnvelope(session.Id, session.ConfigName,
+                    ErrorCodes.SessionOwnerMismatch,
+                    "This session belongs to a different parent chat."));
+
+            if (session.ParentAgentGuid is { } parentAgent && parentAgent != _agentGuid)
+                return OkEnvelope(ErrorEnvelope(session.Id, session.ConfigName,
+                    ErrorCodes.SessionOwnerMismatch,
+                    "This session belongs to a different parent agent."));
+
+            var config = _entries.FirstOrDefault(e => e.ConfigGuid == session.ConfigGuid.ToString())?.Config
+                         ?? LoadConfig(_kvData, session.ConfigGuid.ToString());
+            if (config == null)
+                return OkEnvelope(ErrorEnvelope(session.Id, session.ConfigName,
+                    ErrorCodes.SubagentNotRegistered,
+                    $"Sub-agent config '{session.ConfigGuid}' is no longer available; cannot resume."));
+
+            var rootNode = ResolveTree(config, _kvData);
+            if (rootNode == null)
+                return OkEnvelope(ErrorEnvelope(session.Id, config.Name, ErrorCodes.TreeNotFound,
+                    $"Tree for '{config.Name}' not found. Check config or shared preset."));
+
+            var (result, validationError) = BuildResumeResult(pending, answer, outcome, reason);
+            if (validationError != null)
+                return OkEnvelope(ErrorEnvelope(session.Id, config.Name,
+                    ErrorCodes.InvalidArguments, validationError));
+
+            var toolResultMessage = SubAgentSessionMessages.FromPrompt(
+                new ChatMessage { Content = result!.ToModelJson(), id = pending.ToolCallId },
+                PromptBuilder.From.tool_result);
+
+            if (!scope.Append(toolResultMessage))
+            {
+                return OkEnvelope(ErrorEnvelope(session.Id, config.Name,
+                    ErrorCodes.SessionStoreError,
+                    "Failed to persist the resumed tool_result.", scope));
+            }
+
+            if (!scope.Resume())
+            {
+                return OkEnvelope(ErrorEnvelope(session.Id, config.Name,
+                    ErrorCodes.SessionStoreError,
+                    "Failed to clear the pending interaction.", scope));
+            }
+
+            var options = new SubAgentToolOptions
+            {
+                SharedChatGuid = session.SharedChatGuid,
+                SharedAgentGuid = session.SharedAgentGuid
+            };
+
+            var entry = new SubAgentEntry
+            {
+                ConfigGuid = config.Guid.ToString(),
+                ConfigName = config.Name,
+                Config = config,
+                Options = options
+            };
+
+            try
+            {
+                return await RunAsync(scope, entry, rootNode, ct, options, session.InteractionPolicy);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                scope.Fail(ErrorCodes.Cancelled, "The resume was cancelled before it finished.");
+                throw;
+            }
+        }
+
+        private static (ToolInteractionResult? Result, string? Error) BuildResumeResult(
+            SubAgentPendingInteraction pending, JObject? answer, string? outcome, string? reason)
+        {
+            var normalizedOutcome = string.IsNullOrWhiteSpace(outcome) ? "answered" : outcome.Trim().ToLowerInvariant();
+
+            if (pending.ExpiresAt is { } expiresAt && DateTime.Now > expiresAt)
+                return (new ToolInteractionResult { Outcome = ToolInteractionOutcome.TimedOut }, null);
+
+            if (normalizedOutcome == "skipped")
+            {
+                return (new ToolInteractionResult
+                {
+                    Outcome = ToolInteractionOutcome.Skipped,
+                    Reason = string.IsNullOrWhiteSpace(reason) ? "parent_agent_skipped" : reason.Trim()
+                }, null);
+            }
+
+            if (normalizedOutcome != "answered")
+                return (null, $"Unknown outcome '{outcome}'. Expected 'answered' or 'skipped'.");
+
+            if (answer == null)
+                return (null, "An answered interaction requires an 'answer' JSON object.");
+
+            var validationError = ValidateAnswer(pending, answer);
+            if (validationError != null)
+                return (null, validationError);
+
+            return (new ToolInteractionResult
+            {
+                Outcome = ToolInteractionOutcome.Answered,
+                Answer = answer
+            }, null);
+        }
+
+        private static string? ValidateAnswer(SubAgentPendingInteraction pending, JObject answer)
+        {
+            foreach (var field in pending.Fields)
+            {
+                if (string.Equals(field.Kind, "Code", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var token = answer[field.Name];
+                if (token == null || token.Type == JTokenType.Null)
+                {
+                    if (field.Required)
+                        return $"Field '{field.Name}' is required.";
+                    continue;
+                }
+
+                switch (field.Kind)
+                {
+                    case "Choice":
+                        if (token.Type != JTokenType.String ||
+                            field.Options == null ||
+                            !field.Options.Contains(token.Value<string>() ?? "", StringComparer.Ordinal))
+                        {
+                            return $"Field '{field.Name}' must be one of: {string.Join(", ", field.Options ?? [])}.";
+                        }
+                        break;
+
+                    case "MultiChoice":
+                        if (token is not JArray array ||
+                            array.Any(item => item.Type != JTokenType.String ||
+                                field.Options == null ||
+                                !field.Options.Contains(item.Value<string>() ?? "", StringComparer.Ordinal)))
+                        {
+                            return $"Field '{field.Name}' must be an array of allowed options.";
+                        }
+                        break;
+
+                    case "Bool":
+                        if (token.Type is not (JTokenType.Boolean or JTokenType.String))
+                            return $"Field '{field.Name}' must be a boolean.";
+                        break;
+
+                    case "Code":
+                        break;
+
+                    default:
+                        if (token.Type is not (JTokenType.String or JTokenType.Integer or JTokenType.Float or JTokenType.Boolean))
+                            return $"Field '{field.Name}' must be a scalar value.";
+                        break;
+                }
+            }
+
+            return null;
+        }
+
         private async Task<ToolResult> RunAsync(SubAgentSessionRunScope scope, SubAgentEntry entry,
-            PreGenerationNodeWrapper rootNode, CancellationToken ct)
+            PreGenerationNodeWrapper rootNode, CancellationToken ct,
+            SubAgentToolOptions? options = null, CapabilityPolicy? interactionPolicy = null)
         {
             var config = entry.Config;
             var session = scope.Session;
+            var effectiveOptions = options ?? entry.Options;
+            var policy = interactionPolicy ?? config.InteractionPolicy;
 
             // 种子消息 = 会话历史（新建会话时只有本次 task；续聊时是旧历史 + 本次 task）
             var seedMessages = session.Messages.ToList();
 
             // SharedChatGuid / SharedAgentGuid 决定子代理树看到的作用域身份
-            var chatGuid = entry.Options.SharedChatGuid ? _chatGuid : session.Id;
-            var agentGuid = entry.Options.SharedAgentGuid ? _agentGuid : config.Guid;
+            var chatGuid = effectiveOptions.SharedChatGuid ? _chatGuid : session.Id;
+            var agentGuid = effectiveOptions.SharedAgentGuid ? _agentGuid : config.Guid;
+
+            GenerationContext childContext;
+            try
+            {
+                childContext = GenerationContextFactory.DeriveForSubAgent(
+                    _parentContext,
+                    new GenerationEnvironmentDescriptor(
+                        GenerationOrigin.SubAgent, chatGuid, agentGuid,
+                        SourceId: config.Guid.ToString(), DisplayName: config.Name),
+                    policy,
+                    config.Name);
+            }
+            catch (CapabilityUnavailableException ex)
+            {
+                return Fail(scope, config, ErrorCodes.CapabilityUnavailable,
+                    $"[SubAgent Capability Error: {ex.Message}]", ex.Message);
+            }
 
             var persistent = new PersistentEnv
             {
@@ -266,7 +516,8 @@ namespace ShimmerChatBuiltin.SubAgent
                 PostGenerationManager = _postGenerationManager,
                 Chat = new Chat { Name = session.Title, Guid = chatGuid },
                 Agent = CreateVirtualAgent(agentGuid),
-                Services = _services
+                Services = _services,
+                Context = childContext
             };
             persistent.Chat.Messages = new ObservableCollection<Message>(seedMessages);
 
@@ -327,7 +578,8 @@ namespace ShimmerChatBuiltin.SubAgent
                         {
                             ResponseMessage = result.ResponseMessage,
                             LoopDirective = result.LoopDirective,
-                            Appended = appended
+                            Appended = appended,
+                            Suspension = result.Suspension
                         };
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -398,6 +650,9 @@ namespace ShimmerChatBuiltin.SubAgent
                 }
             }
 
+            if (host.Suspension != null)
+                return Suspend(scope, config, host.Suspension);
+
             var mode = string.IsNullOrWhiteSpace(config.OutputMode) ? "LastMessage" : config.OutputMode;
             var outputText = SubAgentFormatter.Format(mode, host.CurrentContext);
             scope.Complete(outputText);
@@ -413,6 +668,72 @@ namespace ShimmerChatBuiltin.SubAgent
                 : null;
 
             return OkEnvelope(SuccessEnvelope(scope, config, output, thinking));
+        }
+
+        /// <summary>
+        /// 子代理在 ask_user 上挂起：保存 pending、把会话置为 WaitingForInput，
+        /// 并向父 Agent 返回普通工具结果（不是失败）。父 Agent 通过 subagent_resume 恢复。
+        /// </summary>
+        private ToolResult Suspend(SubAgentSessionRunScope scope, SubAgentConfig config, ToolSuspension suspension)
+        {
+            var pending = new SubAgentPendingInteraction
+            {
+                InteractionId = Guid.NewGuid(),
+                ToolCallId = suspension.ToolCallId,
+                Title = suspension.Request.Title,
+                Message = suspension.Request.Message,
+                CreatedAt = DateTime.Now,
+                ExpiresAt = suspension.RequestedTimeout is { } timeout
+                    ? DateTime.Now + timeout
+                    : null,
+                Fields = suspension.Request.Form?.Fields
+                    .Select(field => new SubAgentPendingField
+                    {
+                        Name = field.Name,
+                        Kind = field.Kind.ToString(),
+                        Label = field.Label,
+                        Options = field.Options?.ToList(),
+                        Required = field.Required,
+                        Placeholder = field.Placeholder,
+                        Value = field.Value
+                    })
+                    .ToList() ?? []
+            };
+
+            if (!scope.Suspend(pending))
+            {
+                return OkEnvelope(ErrorEnvelope(scope.Session.Id, config.Name,
+                    ErrorCodes.SessionStoreError,
+                    "The sub-agent suspended but the pending interaction could not be persisted.",
+                    scope));
+            }
+
+            return OkEnvelope(SuspensionEnvelope(scope, config, pending));
+        }
+
+        private static ToolEnvelope SuspensionEnvelope(
+            SubAgentSessionRunScope scope, SubAgentConfig config, SubAgentPendingInteraction pending)
+        {
+            var envelope = new ToolEnvelope
+            {
+                Ok = true,
+                SessionId = scope.Session.Id.ToString(),
+                Subagent = config.Name,
+                Status = "waiting_for_input",
+                MessageCount = scope.Session.Messages.Count,
+                InteractionId = pending.InteractionId.ToString(),
+                Question = new
+                {
+                    title = pending.Title,
+                    message = pending.Message,
+                    fields = pending.Fields,
+                    expires_at = pending.ExpiresAt
+                },
+                Message = "The sub-agent is suspended. Call subagent_resume with this session_id, " +
+                          "interaction_id and an answer. If you need the user, call ask_user first."
+            };
+            ApplyPersistState(envelope, scope);
+            return envelope;
         }
 
         #region 结果信封
@@ -481,6 +802,7 @@ namespace ShimmerChatBuiltin.SubAgent
             SubAgentSessionStatus.Running => "running",
             SubAgentSessionStatus.Completed => "completed",
             SubAgentSessionStatus.Failed => "failed",
+            SubAgentSessionStatus.WaitingForInput => "waiting_for_input",
             _ => status.ToString().ToLowerInvariant()
         };
 
@@ -502,6 +824,15 @@ namespace ShimmerChatBuiltin.SubAgent
 
             [JsonProperty("message_count", NullValueHandling = NullValueHandling.Ignore)]
             public int? MessageCount { get; set; }
+
+            [JsonProperty("interaction_id", NullValueHandling = NullValueHandling.Ignore)]
+            public string? InteractionId { get; set; }
+
+            [JsonProperty("question", NullValueHandling = NullValueHandling.Ignore)]
+            public object? Question { get; set; }
+
+            [JsonProperty("message", NullValueHandling = NullValueHandling.Ignore)]
+            public string? Message { get; set; }
 
             [JsonProperty("output", NullValueHandling = NullValueHandling.Ignore)]
             public object? Output { get; set; }
@@ -539,6 +870,13 @@ namespace ShimmerChatBuiltin.SubAgent
             }
 
             return null;
+        }
+
+        private static SubAgentConfig? LoadConfig(IKVDataService kvData, string guid)
+        {
+            var json = kvData.Read("SubAgent", "configs");
+            var configs = JsonConvert.DeserializeObject<List<SubAgentConfig>>(json ?? "[]") ?? [];
+            return configs.FirstOrDefault(c => c.Guid.ToString() == guid);
         }
 
         private class SubAgentEntry

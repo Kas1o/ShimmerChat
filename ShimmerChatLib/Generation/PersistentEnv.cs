@@ -3,7 +3,12 @@ using ShimmerChatLib.Interface;
 namespace ShimmerChatLib.Generation
 {
     /// <summary>
-    /// 持久化环境，提供对话/Agent 级别的持久数据
+    /// 生成环境视图：核心宿主服务、Chat/Agent，以及 <see cref="GenerationContext"/>。
+    /// <para>
+    /// 能力集、环境描述符与生成级资源的所有者是 <see cref="Context"/>；
+    /// 本类的 <see cref="Capabilities"/> / <see cref="Environment"/> / <see cref="Resources"/>
+    /// 只是兼容代理。不要在本类上新增第二份能力存储。
+    /// </para>
     /// </summary>
     public class PersistentEnv
     {
@@ -41,8 +46,9 @@ namespace ShimmerChatLib.Generation
         public IImageAttachmentService? ImageAttachments { get; init; }
 
         /// <summary>
-        /// 工具 ↔ 用户 的交互通道。为 null 表示当前上下文没有可展示交互的界面
-        /// （如子代理的虚拟会话），需要用户输入的工具必须据此明确失败而不是一直等下去。
+        /// 旧版工具 ↔ 用户交互通道，仅为兼容保留。只有用户来源且环境提供
+        /// <see cref="IUserInteractionCapability"/> 时才非 null；Provider/子代理环境为 null。
+        /// 新工具必须使用 <see cref="Capabilities"/>，不要据此判断交互是否可用。
         /// </summary>
         public IToolInteractionService? Interactions { get; init; }
 
@@ -52,13 +58,30 @@ namespace ShimmerChatLib.Generation
         public IVectorStoreService? VectorStore { get; init; }
 
         /// <summary>
-        /// 生成作用域的资源袋。节点用它登记需要在本次生成结束时释放的资源
-        /// （如本地进程句柄、HTTP 会话）。
-        /// 由 <c>GenerationManagerV2</c> 在生成结束时统一释放。
+        /// 生成级上下文：能力集、描述符、资源的唯一所有者。
+        /// 由 <c>GenerationManagerV2</c> 按生成构造一次，跨轮次复用。
         /// </summary>
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public GenerationResourceBag Resources { get; } = new();
+        public GenerationContext Context { get; init; } = GenerationContext.CreateEmpty();
+
+        /// <summary>能力集的只读视图；所有者是 <see cref="Context"/>，不是 PersistentEnv。</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public EnvironmentCapabilities Capabilities => Context.Capabilities;
+
+        /// <summary>当前环境的来源描述；所有者是 <see cref="Context"/>。</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public GenerationEnvironmentDescriptor Environment => Context.Descriptor;
+
+        /// <summary>
+        /// 生成作用域的资源袋（只读代理，所有者是 <see cref="Context"/>）。
+        /// 节点用它登记需要在本次生成结束时释放的资源（如本地进程句柄、HTTP 会话）。
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public GenerationResourceBag Resources => Context.Resources;
 
         /// <summary>从 Chat 实例派生</summary>
         public Guid ChatGuid => Chat.Guid;

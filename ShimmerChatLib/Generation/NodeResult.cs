@@ -57,6 +57,12 @@ namespace ShimmerChatLib.Generation
         /// <summary>工具类型解析/实例化失败</summary>
         public const string ToolNotFound = "TOOL_NOT_FOUND";
 
+        /// <summary>工具在当前环境缺少必需能力（如 CRON 环境下的 ask_user）。</summary>
+        public const string ToolCapabilityUnavailable = "TOOL_CAPABILITY_UNAVAILABLE";
+
+        /// <summary>当前执行边界不支持该能力策略（如节点型子代理的 Consume）。</summary>
+        public const string CapabilityPolicyUnsupported = "CAPABILITY_POLICY_UNSUPPORTED";
+
         /// <summary>API 配置不可用</summary>
         public const string ApiUnavailable = "API_UNAVAILABLE";
 

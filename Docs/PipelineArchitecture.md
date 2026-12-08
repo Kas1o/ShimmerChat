@@ -44,6 +44,21 @@ Render Modifier Tree ──→ GetContent/UpdateContent 链式处理 ──→ �
 
 ---
 
+## 环境能力（GenerationContext）
+
+一次生成拥有一个 `GenerationContext`，持有能力集、环境描述符与生成级资源：
+
+- 主对话（`GenerationOrigin.User`）默认注入 `IUserInteractionCapability`（UI）；
+- CRON/生成提供器（`Provider`）默认没有交互能力，由 `IEnvironmentCapabilityContributor` 追加；
+- 子代理按 `CapabilityPolicy`（`None`/`Passthrough`/`Consume`）派生自己的上下文；
+- `PersistentEnv` 只持有 `Context` 并暴露只读代理，不是能力的所有者。
+
+工具在 `Create(PersistentEnv)` 中 `Require<T>()`；缺失能力由 `IToolRegistry.TryCreateInstance`
+转成结构化失败，在模型调用前就让管线失败。`Consume` 的挂起/恢复协议见
+[环境能力系统](EnvironmentCapabilities.md)。
+
+---
+
 ## ITreeNode — 树包装器
 
 树中的节点是包装器，持有树结构状态；业务节点只实现管线接口：
