@@ -41,6 +41,7 @@
   "agent.gen_events_intro": "生成提供器事件（如 CRON 定时任务）会在后台自动触发生成，产生的会话不会出现在默认对话列表中。",
   "agent.gen_events_enabled": "启用",
   "agent.gen_events_trigger": "立即触发",
+  "agent.gen_events_trigger_unsupported": "该提供器不支持手动触发",
   "agent.gen_events_last_run": "上次触发",
   "agent.gen_events_never": "从未",
   "agent.gen_events_running": "运行中",

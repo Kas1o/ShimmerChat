@@ -13,8 +13,9 @@ namespace ShimmerChat.Singletons
     ///
     /// 职责：
     /// 1. 启动时扫描所有 Agent 的生成事件，实例化并启动对应提供器；
-    /// 2. 提供 <see cref="IProviderTriggerService"/>：创建 Chat、写入触发消息、
-    ///    以事件的管线树覆盖执行一次完整生成（复用 GenerationSessionService）；
+    /// 2. 提供 <see cref="IProviderTriggerService"/>：创建 Chat、按顺序写入提供器
+    ///    给出的初始消息、以事件的管线树覆盖执行一次完整生成（复用
+    ///    GenerationSessionService）；
     /// 3. 维护事件运行状态（LastTriggerTime / LastRunStatus），错误落盘 DebugOutput。
     ///
     /// 注册为 Singleton + IHostedService。
@@ -255,38 +256,88 @@ namespace ShimmerChat.Singletons
         // ─── IProviderTriggerService ───
 
         /// <summary>
-        /// 触发一次生成：创建 Chat（带来源标记与 Render 树盖印）→ 写入触发消息 →
-        /// 以提供器声明的树覆盖执行生成 → 回写事件状态。
-        /// triggerText / overrides 未显式传入时，从运行中（或临时实例化并
-        /// 填充配置的）提供器实例拉取。
+        /// UI「立即触发」：要求提供器实现 <see cref="IManualTriggerProvider"/>，
+        /// 由提供器构造初始消息后走正常触发流程。
+        /// 未实现该能力时显式失败，不做"无消息也要生成"的静默兜底。
         /// </summary>
-        public async Task<Guid> TriggerAsync(Guid agentGuid, string eventId,
-            string? triggerText = null, PipelineTreeOverrides? overrides = null,
+        public async Task<Guid> TriggerManualAsync(Guid agentGuid, string eventId,
             CancellationToken ct = default)
         {
-            var evt = _eventStore.GetEvent(agentGuid, eventId)
+            var evt = GetEventOrThrow(agentGuid, eventId);
+            var sourceProvider = ResolveProviderInstance(agentGuid, eventId, evt);
+
+            if (sourceProvider is not IManualTriggerProvider manual)
+            {
+                throw new InvalidOperationException(
+                    $"Provider type '{evt.ProviderTypeName}' does not support manual trigger " +
+                    $"(event '{eventId}' on agent '{agentGuid}').");
+            }
+
+            var messages = manual.CreateManualTriggerMessages()
+                ?? throw new InvalidOperationException(
+                    $"Provider type '{evt.ProviderTypeName}' returned null from " +
+                    $"{nameof(IManualTriggerProvider.CreateManualTriggerMessages)} " +
+                    $"(event '{eventId}' on agent '{agentGuid}').");
+
+            return await TriggerCoreAsync(agentGuid, evt, sourceProvider,
+                messages, overrides: null, ct);
+        }
+
+        /// <summary>
+        /// 提供器类型是否支持 UI「立即触发」。UI 用它显式禁用入口，
+        /// 而不是等到点击后才在后台日志里报错。
+        /// </summary>
+        public bool SupportsManualTrigger(string providerTypeName)
+        {
+            var typeInfo = _registry.GetProviderType(providerTypeName);
+            return typeInfo != null && typeof(IManualTriggerProvider).IsAssignableFrom(typeInfo.Type);
+        }
+
+        /// <summary>
+        /// 触发一次生成：创建 Chat（带来源标记与 Render 树盖印）→ 按顺序写入
+        /// 提供器给的初始消息 → 以提供器声明的树覆盖执行生成 → 回写事件状态。
+        /// </summary>
+        public async Task<Guid> TriggerAsync(Guid agentGuid, string eventId,
+            IReadOnlyList<Message> initialMessages,
+            PipelineTreeOverrides? overrides = null,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(initialMessages);
+
+            var evt = GetEventOrThrow(agentGuid, eventId);
+            // 管线覆盖的来源实例：优先运行中的提供器，否则临时实例化并填充配置
+            // （事件禁用时手动触发也能使用正确配置）
+            var sourceProvider = ResolveProviderInstance(agentGuid, eventId, evt);
+
+            return await TriggerCoreAsync(agentGuid, evt, sourceProvider,
+                initialMessages, overrides, ct);
+        }
+
+        private GenerationEvent GetEventOrThrow(Guid agentGuid, string eventId)
+            => _eventStore.GetEvent(agentGuid, eventId)
                 ?? throw new InvalidOperationException(
                     $"Generation event '{eventId}' not found for agent '{agentGuid}'.");
 
-            // 触发文本与管线覆盖的来源实例：优先运行中的提供器，
-            // 否则临时实例化并填充配置（事件禁用时手动触发也能使用正确配置）
-            IGenerationProvider sourceProvider;
+        private IGenerationProvider ResolveProviderInstance(Guid agentGuid, string eventId,
+            GenerationEvent evt)
+        {
             if (_running.TryGetValue(MakeKey(agentGuid, eventId), out var runningProvider))
-            {
-                sourceProvider = runningProvider;
-            }
-            else
-            {
-                var typeInfo = _registry.GetProviderType(evt.ProviderTypeName)
-                    ?? throw new InvalidOperationException(
-                        $"Provider type '{evt.ProviderTypeName}' not found for event '{eventId}' (plugin missing?).");
-                sourceProvider = _registry.CreateInstance(typeInfo)
-                    ?? throw new InvalidOperationException(
-                        $"Failed to create provider instance of '{evt.ProviderTypeName}'.");
-                ProviderConfigHelper.Populate(sourceProvider, evt.ConfigJson);
-            }
+                return runningProvider;
 
-            triggerText ??= sourceProvider.GetManualTriggerText();
+            var typeInfo = _registry.GetProviderType(evt.ProviderTypeName)
+                ?? throw new InvalidOperationException(
+                    $"Provider type '{evt.ProviderTypeName}' not found for event '{eventId}' (plugin missing?).");
+            var instance = _registry.CreateInstance(typeInfo)
+                ?? throw new InvalidOperationException(
+                    $"Failed to create provider instance of '{evt.ProviderTypeName}'.");
+            ProviderConfigHelper.Populate(instance, evt.ConfigJson);
+            return instance;
+        }
+
+        private async Task<Guid> TriggerCoreAsync(Guid agentGuid, GenerationEvent evt,
+            IGenerationProvider sourceProvider, IReadOnlyList<Message> initialMessages,
+            PipelineTreeOverrides? overrides, CancellationToken ct)
+        {
             overrides ??= sourceProvider.GetPipelineOverrides();
 
             var agent = Agent.Load(agentGuid, _kvData);
@@ -303,16 +354,12 @@ namespace ShimmerChat.Singletons
                 SourceRenderModifierTreeJson = overrides?.RenderModifierTreeJson
             };
 
-            if (!string.IsNullOrWhiteSpace(triggerText))
+            foreach (var message in initialMessages)
             {
-                var triggerMsg = new Message
-                {
-                    sender = Sender.System,
-                    timestamp = DateTime.Now,
-                    message = new ChatMessage { Content = triggerText }
-                };
-                chat.AddMessage(triggerMsg);
-                chat.SaveMessage(_messageStore, triggerMsg);
+                // Order 是 Chat 的排序契约，只由宿主分配；不信任提供器传入的值
+                message.Order = -1;
+                chat.AddMessage(message);
+                chat.SaveMessage(_messageStore, message);
             }
 
             chat.Save(_kvData);
@@ -353,14 +400,14 @@ namespace ShimmerChat.Singletons
                 {
                     status = $"ERROR: {ex.Message}";
                     _debugOutput.Write("GenerationProvider", "error",
-                        $"[{agentGuid}/{eventId}] Generation failed: {ex}");
+                        $"[{agentGuid}/{evt.Id}] Generation failed: {ex}");
                     _logger.LogError(ex,
                         "[GenerationProviderHost] Trigger generation failed (Agent {AgentGuid}, Event {EventId})",
-                        agentGuid, eventId);
+                        agentGuid, evt.Id);
                 }
                 // 只回写状态字段：用生成开始时的旧快照整体覆盖会丢失
                 // 生成期间用户对事件配置的并发修改
-                _eventStore.UpdateEventStatus(agentGuid, eventId, null, status);
+                _eventStore.UpdateEventStatus(agentGuid, evt.Id, null, status);
             }
 
             _sessionService.CleanupSession(chatGuidStr);

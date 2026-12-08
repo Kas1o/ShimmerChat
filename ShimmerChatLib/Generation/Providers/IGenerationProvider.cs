@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,6 +14,11 @@ namespace ShimmerChatLib.Generation
     /// <see cref="NodePropertyAttribute"/> 或 <see cref="PipelineTreePropertyAttribute"/>）
     /// 即该事件的可编辑配置参数，由宿主序列化到 <see cref="GenerationEvent.ConfigJson"/>。
     /// 管线树覆盖同样由提供器通过这些参数自行声明，而非框架固定字段。
+    ///
+    /// 触发时写入新会话的初始消息由提供器自行构造并交给
+    /// <see cref="ProviderRuntimeContext.TriggerAsync(IReadOnlyList{Message}, PipelineTreeOverrides?, CancellationToken)"/>，
+    /// 因此框架不假设"触发消息"的数量、角色或内容。需要 UI「立即触发」的提供器
+    /// 另行实现 <see cref="IManualTriggerProvider"/>。
     ///
     /// 实现约束：
     /// - 运行于后台线程，只能依赖 Singleton 生命周期的服务；
@@ -30,12 +36,6 @@ namespace ShimmerChatLib.Generation
         /// 停止提供器，释放资源。
         /// </summary>
         Task StopAsync();
-
-        /// <summary>
-        /// 手动触发（UI "立即触发"）时使用的触发消息文本。
-        /// 默认返回 null，表示不追加触发消息。
-        /// </summary>
-        string? GetManualTriggerText() => null;
 
         /// <summary>
         /// 返回当前配置对应的管线树覆盖（通常读取自身的

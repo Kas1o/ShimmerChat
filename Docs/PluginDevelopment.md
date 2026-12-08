@@ -8,6 +8,7 @@ ShimmerChat 支持通过外部 DLL 扩展功能。插件放在 `Plugins/` 目录
 - **插件初始化器**（PluginInitializer）— 启动时自动初始化
 - **自定义工具**（Function Calling Tool）
 - **自定义生成节点**（GenerationNode）
+- **自定义生成提供器**（Generation Provider）— 见 [生成提供器](GenerationProviders.md)
 - **消息渲染修改器**（MessageRenderModifier）
 - **UI 面板**（PluginPanel）
 

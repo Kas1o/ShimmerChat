@@ -41,6 +41,7 @@
   "agent.gen_events_intro": "Generation provider events (e.g. CRON schedules) trigger generations in the background. The resulting chats are hidden from the default chat list.",
   "agent.gen_events_enabled": "Enabled",
   "agent.gen_events_trigger": "Trigger now",
+  "agent.gen_events_trigger_unsupported": "This provider does not support manual triggering",
   "agent.gen_events_last_run": "Last run",
   "agent.gen_events_never": "never",
   "agent.gen_events_running": "running",

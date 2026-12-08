@@ -431,6 +431,7 @@
 
                         @foreach (var evt in _agentEvents)
                         {
+                            var supportsManualTrigger = ProviderHost.SupportsManualTrigger(evt.ProviderTypeName);
                             <div style="border:1px solid rgba(128,128,128,0.35); border-radius:6px; padding:8px; margin-bottom:8px;">
                                 <div style="display:flex; align-items:center; gap:8px;">
                                     <span title="@GetProviderTypeName(evt)">@GetProviderIcon(evt)</span>
@@ -439,7 +440,10 @@
                                         <input type="checkbox" checked="@evt.Enabled" @onchange="(e) => OnEventEnabledChanged(evt, e)" />
                                         @Loc["agent.gen_events_enabled"]
                                     </label>
-                                    <button class="su-btn su-btn-sm su-btn-outline-primary" title="@Loc["agent.gen_events_trigger"]" @onclick="() => TriggerEventNow(evt)" disabled="@_triggeringEventIds.Contains(evt.Id)">
+                                    <button class="su-btn su-btn-sm su-btn-outline-primary"
+                                            title="@Loc[supportsManualTrigger ? "agent.gen_events_trigger" : "agent.gen_events_trigger_unsupported"]"
+                                            @onclick="() => TriggerEventNow(evt)"
+                                            disabled="@(!supportsManualTrigger || _triggeringEventIds.Contains(evt.Id))">
                                         <i class="bi bi-play-fill"></i>
                                     </button>
                                     <button class="su-btn su-btn-sm su-btn-outline" title="@Loc["Edit"]" @onclick="() => StartEditEvent(evt)">
@@ -1687,7 +1691,7 @@
         {
             try
             {
-                await ProviderHost.TriggerAsync(agentGuid, eventId);
+                await ProviderHost.TriggerManualAsync(agentGuid, eventId);
             }
             catch (Exception ex)
             {
