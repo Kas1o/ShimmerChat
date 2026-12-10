@@ -38,6 +38,8 @@
   "prop.code_actions.show_copy.hint": "复制该代码块的纯文本内容",
   "prop.code_actions.show_download": "显示下载按钮",
   "prop.code_actions.show_download.hint": "把代码块下载为文件，扩展名按语言推断（未知语言为 .txt）",
+  "prop.code_actions.skip_languages": "跳过语言",
+  "prop.code_actions.skip_languages.hint": "逗号分隔，大小写不敏感。命中的代码块不加工具条，原样交给后续节点处理（默认 svg,mermaid）",
   "prop.svg_render.show_copy": "显示复制按钮",
   "prop.svg_render.show_copy.hint": "复制该 SVG 的原始源码",
   "prop.svg_render.show_download": "显示下载按钮",

@@ -40,6 +40,12 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
         /// <summary>写在 &lt;pre&gt; 开标签上的幂等标记。</summary>
         public const string ActionsMarker = "data-code-block";
 
+        /// <summary>
+        /// 高亮 / 工具条默认跳过的语言。这些块通常不是纯代码，而是交给下游节点直出
+        /// （如 SVG / Mermaid），任何改动都可能破坏其识别，因此两处默认值共用一份定义。
+        /// </summary>
+        public const string DefaultSkipLanguages = "svg,mermaid";
+
         private const string PreTag = "<pre";
         private const string CodeTag = "<code";
         private const string PreCloseTag = "</pre>";

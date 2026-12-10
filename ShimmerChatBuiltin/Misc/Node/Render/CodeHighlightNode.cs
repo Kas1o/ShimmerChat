@@ -33,7 +33,7 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
         /// </summary>
         [NodeProperty("prop.code_highlight.skip_languages",
             HintKey = "prop.code_highlight.skip_languages.hint", Order = 10)]
-        public string SkipLanguages { get; set; } = "svg,mermaid";
+        public string SkipLanguages { get; set; } = CodeBlockHtmlScanner.DefaultSkipLanguages;
 
         /// <summary>单个代码块超过此字符数就不着色（0 = 不限制）。</summary>
         [NodeProperty("prop.code_highlight.max_chars",

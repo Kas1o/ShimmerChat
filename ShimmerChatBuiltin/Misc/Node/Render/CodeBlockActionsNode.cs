@@ -14,6 +14,9 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
     ///
     /// 必须排在 Markdown 渲染之后；与代码高亮节点的先后顺序无关（一个改 &lt;pre&gt; 外层，
     /// 一个只改 &lt;code&gt; 内文）。
+    ///
+    /// 命中的「跳过语言」不加工具条、也不写幂等标记，整块原样留给下游节点（与
+    /// CodeHighlightNode 的跳过语言共用默认值）。
     /// </summary>
     [NodeInfo("node.code_block_actions",
         Icon = "🧰",
@@ -36,6 +39,14 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
             HintKey = "prop.code_actions.show_download.hint", Order = 30)]
         public bool ShowDownload { get; set; } = true;
 
+        /// <summary>
+        /// 不参与工具条的语言（逗号 / 分号 / 空白分隔，大小写不敏感）。
+        /// 与高亮节点保持同一默认值：这些块交给后续直出节点处理，包裹工具条会改变其结构。
+        /// </summary>
+        [NodeProperty("prop.code_actions.skip_languages",
+            HintKey = "prop.code_actions.skip_languages.hint", Order = 40)]
+        public string SkipLanguages { get; set; } = CodeBlockHtmlScanner.DefaultSkipLanguages;
+
         public void Execute(RenderNodeExecutionContext context)
         {
             var html = context.Env.GetContent();
@@ -55,6 +66,7 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
             var copyLabel = Encode(loc?["code.actions.copy"] ?? "Copy");
             var downloadLabel = Encode(loc?["code.actions.download"] ?? "Download");
             var copiedLabel = Encode(loc?["code.actions.copied"] ?? "Copied");
+            var skipped = CodeBlockHtmlScanner.ParseLanguageSet(SkipLanguages);
 
             StringBuilder? builder = null;
             var copied = 0;
@@ -66,6 +78,10 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
 
                 // 已经加过工具条（节点被加了两次），不重复包裹
                 if (block.HasActionsMarker(html))
+                    continue;
+
+                // 跳过语言整块原样保留：不加工具条，也不打断下游节点的字符串匹配
+                if (skipped.Contains(block.Language))
                     continue;
 
                 builder ??= new StringBuilder(html.Length + 1024);

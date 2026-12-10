@@ -38,6 +38,8 @@
   "prop.code_actions.show_copy.hint": "Copies the plain text of the code block",
   "prop.code_actions.show_download": "Show Download button",
   "prop.code_actions.show_download.hint": "Downloads the code block as a file; the extension is inferred from the language (unknown = .txt)",
+  "prop.code_actions.skip_languages": "Languages to skip",
+  "prop.code_actions.skip_languages.hint": "Comma-separated, case-insensitive. Matching code blocks get no toolbar and are left as-is for later nodes (default svg,mermaid)",
   "prop.svg_render.show_copy": "Show Copy button",
   "prop.svg_render.show_copy.hint": "Copies the original SVG source",
   "prop.svg_render.show_download": "Show Download button",

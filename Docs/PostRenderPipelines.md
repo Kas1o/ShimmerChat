@@ -247,7 +247,7 @@ public class RenderNodeException : Exception
 | `RenderIfNode` | 按 `RenderNodeExecutionContext.Position` 分支：命中执行 `Then`，否则执行 `Else`（可留空） |
 | `MarkdownRenderNode` | Markdown → HTML 渲染（基于 Markdig，可配置 PipeTables 与数学公式） |
 | `CodeHighlightNode` | 给围栏代码块加语法高亮，**必须排在 Markdown 渲染之后**；可配置跳过着色的语言（默认 `svg,mermaid`）与最大块长度 |
-| `CodeBlockActionsNode` | 给代码块加语言标签与复制 / 下载按钮（行为在 `wwwroot/js/code-block-actions.js`，事件委托）；与高亮节点先后顺序无关 |
+| `CodeBlockActionsNode` | 给代码块加语言标签与复制 / 下载按钮（行为在 `wwwroot/js/code-block-actions.js`，事件委托）；可配置跳过的语言（默认 `svg,mermaid`，与高亮节点共用默认值）；与高亮节点先后顺序无关 |
 | `SvgRenderNode` | 把代码块中的 SVG（含根节点为 `<svg>` 的 XML）替换为渲染后的图片卡片，可选复制 / 下载；**必须排在 Markdown 之后、代码高亮 / 代码块工具条之前** |
 | `RegexReplaceNode` | 正则表达式替换（IgnoreCase/Multiline/Singleline） |
 | `RenderCallNode` | 引用 `RenderModifierPreset`，通过 `context.Env.Serializer` + `KVData` 加载 |
@@ -255,6 +255,11 @@ public class RenderNodeException : Exception
 默认预设为 `RenderSequenceNode → RenderIfNode(Position = Body, Then = MarkdownRenderNode)`：
 只有消息正文做 Markdown 渲染，思维链等位置原样通过。需要恢复旧的「所有位置都 Markdown」行为时，
 把 `RenderIfNode` 的 `Then` 直接换成 `MarkdownRenderNode`（或把 `MarkdownRenderNode` 提到 `RenderIfNode` 之前）。
+
+「跳过语言」的语义在两处一致：`CodeHighlightNode.SkipLanguages` 与 `CodeBlockActionsNode.SkipLanguages`
+都按 `<code>` 的 `language-xxx` / `lang-xxx` 识别（逗号、分号或空白分隔，大小写不敏感），默认值由
+`CodeBlockHtmlScanner.DefaultSkipLanguages` 单点定义。命中的代码块既不着色也不加工具条，整块原样保留给
+下游直出节点（SVG / Mermaid 等）；清空该配置即可恢复处理这些块。
 
 ### SVG 直出（SvgRenderNode）
 

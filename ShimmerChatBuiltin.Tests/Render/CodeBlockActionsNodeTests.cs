@@ -7,12 +7,15 @@ using ShimmerChatLib.Interface;
 namespace ShimmerChatBuiltin.Tests.Render;
 
 /// <summary>
-/// CodeBlockActionsNode：工具条结构、开关、幂等与本地化文案。
+/// CodeBlockActionsNode：工具条结构、开关、跳过语言、幂等与本地化文案。
 /// </summary>
 public class CodeBlockActionsNodeTests
 {
     private const string CSharpBlock =
         "<pre><code class=\"language-csharp\">public class Foo { }</code></pre>";
+
+    private static string Fence(string language, string encodedCode) =>
+        $"<pre><code class=\"language-{language}\">{encodedCode}</code></pre>";
 
     private static RenderEnv CreateEnv(string html, ILocService? loc = null) =>
         new(html, new Mock<ITreeNodeSerializer>().Object, new Mock<IKVDataService>().Object,
@@ -106,6 +109,78 @@ public class CodeBlockActionsNodeTests
         var result = Run(html);
 
         result.Should().Contain("data-code-filename=\"snippet.txt\"");
+    }
+
+    [Fact]
+    public void SvgBlock_IsSkippedByDefault()
+    {
+        var html = Fence("svg", "&lt;svg viewBox=\"0 0 1 1\"&gt;&lt;/svg&gt;");
+
+        var result = Run(html);
+
+        result.Should().Be(html);
+        result.Should().NotContain("code-block");
+        result.Should().NotContain("data-code-block");
+    }
+
+    [Fact]
+    public void MermaidBlock_IsSkippedByDefault()
+    {
+        var html = Fence("mermaid", "graph TD; A--&gt;B;");
+
+        var result = Run(html);
+
+        result.Should().Be(html);
+        result.Should().NotContain("code-block");
+    }
+
+    [Fact]
+    public void SkippedBlock_IsWrappedWhenSkipListIsCleared()
+    {
+        var html = Fence("svg", "&lt;svg&gt;&lt;/svg&gt;");
+
+        var result = Run(html, n => n.SkipLanguages = "");
+
+        result.Should().Contain("code-block-head");
+        result.Should().Contain("data-code-block=\"1\"");
+    }
+
+    [Fact]
+    public void SkipList_IsCaseInsensitiveAndSeparatorTolerant()
+    {
+        var html = Fence("Mermaid", "graph TD;");
+
+        var result = Run(html, n => n.SkipLanguages = "  csharp ; MERMAID , svg ");
+
+        result.Should().Be(html);
+    }
+
+    [Fact]
+    public void SkippedBlock_DoesNotPreventOtherBlocksFromGettingToolbar()
+    {
+        var html = "<p>before</p>" + Fence("mermaid", "graph TD;") + "<p>middle</p>" +
+                   CSharpBlock + "<p>after</p>";
+
+        var result = Run(html);
+
+        result.Should().Contain(Fence("mermaid", "graph TD;"));
+        result.Should().Contain("code-block-lang\">csharp");
+        result.Should().StartWith("<p>before</p>");
+        result.Should().Contain("<p>middle</p>");
+        result.Should().EndWith("</div><p>after</p>");
+        result.Split("code-block-head").Length.Should().Be(2);
+    }
+
+    [Fact]
+    public void DocumentWithOnlySkippedBlocks_AddsNoChangeRecord()
+    {
+        var html = Fence("svg", "&lt;svg&gt;&lt;/svg&gt;");
+        var env = CreateEnv(html);
+
+        new CodeBlockActionsNode().Execute(new RenderNodeExecutionContext(env));
+
+        env.ChangeLog.Should().BeEmpty();
+        env.GetContent().Should().Be(html);
     }
 
     [Fact]
