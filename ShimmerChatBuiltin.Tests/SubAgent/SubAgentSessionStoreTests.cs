@@ -71,6 +71,51 @@ public class SubAgentSessionStoreTests
     }
 
     [Fact]
+    public void Append_WithMarkRunning_ResetsPreviousRunStatusToRunning()
+    {
+        Guid id;
+        using (var scope = StartScope(Config()))
+        {
+            id = scope.Session.Id;
+            scope.Complete("first run done");
+        }
+
+        var opened = SubAgentSessionStore.Open(_kv, null, id);
+        using var continuation = opened.Scope!;
+        continuation.Session.Status.Should().Be(SubAgentSessionStatus.Completed);
+
+        // 续聊：复用旧会话时必须把状态重置为进行中，否则索引会一直显示上一次的 Completed，
+        // 面板也不会把它算作进行中（历史 bug）。
+        continuation.Append(UserMessage("继续做第二步"), markRunning: true);
+
+        continuation.Session.Status.Should().Be(SubAgentSessionStatus.Running);
+        continuation.Session.OutputText.Should().Be("first run done");
+        SubAgentSessionStore.Load(_kv, null, id).Session!.Status.Should().Be(SubAgentSessionStatus.Running);
+        SubAgentSessionStore.List(_kv, null).Summaries.Single().Status.Should().Be(SubAgentSessionStatus.Running);
+    }
+
+    [Fact]
+    public void Resume_ClearsPendingAndReturnsToRunning()
+    {
+        using var scope = StartScope(Config());
+        var id = scope.Session.Id;
+
+        scope.Suspend(new SubAgentPendingInteraction
+        {
+            ToolCallId = "call-1",
+            Title = "需要确认",
+            Fields = [new SubAgentPendingField { Name = "ok", Kind = "Bool", Required = true }]
+        }).Should().BeTrue();
+        scope.Session.Status.Should().Be(SubAgentSessionStatus.WaitingForInput);
+
+        scope.Resume().Should().BeTrue();
+
+        var session = SubAgentSessionStore.Load(_kv, null, id).Session!;
+        session.Status.Should().Be(SubAgentSessionStatus.Running);
+        session.PendingInteraction.Should().BeNull();
+    }
+
+    [Fact]
     public void Complete_PersistsOutputAndStatus()
     {
         using var scope = StartScope(Config());

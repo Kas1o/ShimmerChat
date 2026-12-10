@@ -389,6 +389,25 @@ public enum SubAgentSessionStatus
 
 `SubAgentSessionPanel` 增加 `Waiting for input` 筛选、徽标和 pending 问题提示。
 
+#### 6.3.5 实时运行监视
+
+持久状态（`SubAgentSessionStatus`）描述的是**上一次落盘的结论**，无法区分「正在跑」与
+「进程退出后残留的 Running」。因此会话面板另有一层进程内的实时登记表：
+
+- `SubAgentActivityRegistry`（`ShimmerChatBuiltin/SubAgent/Sessions/SubAgentActivityRegistry.cs`）
+  登记每次执行：`SubAgentActivityRun` 在轮次开始、流式片段、工具调用、消息落盘、结束等节点推进阶段与心跳。
+- **只在内存中，不持久化**：进程重启后为空。索引里残留的 `Running` 会被判为
+  `Interrupted`（界面显示「无活动」），而不是继续显示「进行中」。
+- 心跳超过 `StaleAfter`（45s）的运行显示「心跳停滞」；说明它可能卡住，但不会篡改数据。
+- 终态（完成 / 失败 / 取消 / 等待回答 / 漏写终态）在登记表里保留 `TerminalRetention`（20s），
+  让面板能显示「刚刚结束」而不必去翻列表。
+- 界面状态是 `SubAgentSessionViewStatus`（`Running` / `WaitingForInput` / `Interrupted` /
+  `Completed` / `Failed`），由索引条目 + 实时快照共同判定（`SubAgentSessionQuery.ResolveStatus`）。
+
+续聊（带 `session_id` 的 `subagent_call`）现在复用旧会话时会通过
+`SubAgentSessionRunScope.Append(message, markRunning: true)` 把状态重置为 `Running`：
+修复了「子代理正在运行，但索引仍停在上一次的 `Completed`」的问题。
+
 ---
 
 ## 7. CRON / 生成提供器
@@ -492,6 +511,7 @@ public sealed class ReadOnlySandboxCapability(string root) : ISandboxFileSystemC
 | 交互能力实现 | `ShimmerChatLib/Generation/Capabilities/IUserInteractionCapability.cs` |
 | 子代理策略 | `ShimmerChatBuiltin/SubAgent/SubAgentConfig.cs`、`SubAgentToolV2.cs` |
 | 子代理会话 | `ShimmerChatBuiltin/SubAgent/Sessions/` |
+| 运行监视登记表 | `ShimmerChatBuiltin/SubAgent/Sessions/SubAgentActivityRegistry.cs` |
 | resume 工具 | `ShimmerChatBuiltin/SubAgent/SubAgentResumeToolV2.cs` |
 | 后处理挂起传播 | `ShimmerChatBuiltin/NodeBasic/PostGeneration/PostToolCallNode.cs`、`PostSequenceNode.cs` |
 | 宿主环境构造 | `ShimmerChat/Singletons/GenerationManagerV2.cs`、`GenerationSessionService.cs`、`GenerationProviderHostService.cs` |

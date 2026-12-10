@@ -1,4 +1,5 @@
 using SharperLLM.API;
+using SharperLLM.FunctionCalling;
 using SharperLLM.Util;
 using ShimmerChatBuiltin.SubAgent;
 using ShimmerChatLib;
@@ -121,5 +122,56 @@ public class SubAgentLoopHostTests
         continued.Should().BeFalse();
         host.CurrentContext.Messages.Should().HaveCount(2);
         host.CurrentContext.LastAssistantContent.Should().Be("answer");
+    }
+
+    [Fact]
+    public async Task Activity_RecordsRoundsToolsAndAppendedMessages()
+    {
+        using var activity = ShimmerChatBuiltin.SubAgent.Sessions.SubAgentActivityRegistry.Begin(
+            Guid.NewGuid(), "researcher", "运行监视", Guid.NewGuid(), messageCount: 0);
+
+        var host = new SubAgentLoopHost(
+            new SubAgentPromptContext("task"),
+            postProcessor: _ => Task.FromResult(Round("call the tool", PostLoopDirective.Continue,
+                ToolResult("tool output", "call-1"))),
+            rebuildFragments: null,
+            onMessageAppended: null,
+            activity: activity);
+
+        // 循环每轮开始时构建 prompt：这里等价于「一轮请求开始」
+        host.BuildPromptBuilder([]);
+
+        // 流式片段：心跳 + 预览
+        await host.OnStreamDeltaAsync(new ResponseEx
+        {
+            Body = new ChatMessage { Content = "call the " },
+            FinishReason = FinishReason.None
+        }, CancellationToken.None);
+
+        await host.OnAssistantCompleteAsync(new ResponseEx
+        {
+            Body = new ChatMessage
+            {
+                Content = "call the tool",
+                toolCalls =
+                [
+                    new ToolCall { name = "web_search", id = "call-1", arguments = "{}" }
+                ]
+            },
+            FinishReason = FinishReason.FunctionCall
+        }, CancellationToken.None);
+
+        var snapshot = ShimmerChatBuiltin.SubAgent.Sessions.SubAgentActivityRegistry
+            .Snapshot(DateTime.Now)
+            .Single(a => a.RunId == activity.RunId);
+
+        snapshot.Round.Should().Be(1);
+        // assistant + 工具结果两条消息都算进会话消息数
+        snapshot.MessageCount.Should().Be(2);
+        // 预览来自流式片段（有 250ms 节流，这里只断言它记录了本轮内容的开头）
+        snapshot.Preview.Should().StartWith("call the");
+        // 本轮结束后工具列表清空、阶段回到等待下一轮（终态由调用方显式上报）
+        snapshot.PendingTools.Should().BeEmpty();
+        snapshot.Phase.Should().Be(ShimmerChatBuiltin.SubAgent.Sessions.SubAgentActivityPhase.WaitingForModel);
     }
 }

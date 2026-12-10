@@ -375,11 +375,34 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         }
 
         /// <summary>追加一条消息并落盘。</summary>
-        public bool Append(Message message)
+        public bool Append(Message message) => Append(message, markRunning: false);
+
+        /// <summary>
+        /// 追加一条消息并落盘。<paramref name="markRunning"/> = true 时同时把会话状态重置为
+        /// <see cref="SubAgentSessionStatus.Running"/>：续聊复用旧会话时，上一次的状态是
+        /// Completed / Failed，不重置会让索引一直停留在旧状态——面板也就不会把它算作进行中。
+        /// </summary>
+        public bool Append(Message message, bool markRunning)
         {
+            ArgumentNullException.ThrowIfNull(message);
+
             Session.Messages.Add(message);
+            if (markRunning)
+                ResetToRunning();
             Session.UpdatedAt = DateTime.Now;
             return Persist();
+        }
+
+        /// <summary>
+        /// 把会话状态重置为「正在执行」：清掉上一次的错误与残留 pending。
+        /// 只改内存状态，落盘由调用方（<see cref="Append(Message, bool)"/> / <see cref="Resume"/>）负责。
+        /// </summary>
+        private void ResetToRunning()
+        {
+            Session.Status = SubAgentSessionStatus.Running;
+            Session.PendingInteraction = null;
+            Session.ErrorCode = null;
+            Session.ErrorMessage = null;
         }
 
         /// <summary>标记成功结束并落盘。</summary>

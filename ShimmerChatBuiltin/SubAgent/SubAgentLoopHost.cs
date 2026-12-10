@@ -4,6 +4,7 @@ using SharperLLM.FunctionCalling;
 using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
+using ShimmerChatBuiltin.SubAgent.Sessions;
 
 namespace ShimmerChatBuiltin.SubAgent;
 
@@ -57,6 +58,12 @@ public class SubAgentLoopHost : IToolCallLoopHost
     /// </summary>
     private readonly Action<(ChatMessage Message, PromptBuilder.From From)>? _onMessageAppended;
 
+    /// <summary>
+    /// 实时运行登记句柄；null 表示调用方没有开启监视（例如单元测试）。
+    /// 循环的每个关键节点（轮次开始 / 流式片段 / 工具调用 / 消息落盘）都会推到它上面。
+    /// </summary>
+    private readonly SubAgentActivityRun? _activity;
+
     /// <summary>获取当前 PromptContext（重建后可能被替换），供输出格式化使用。</summary>
     public SubAgentPromptContext CurrentContext => (SubAgentPromptContext)_promptContext;
 
@@ -70,19 +77,29 @@ public class SubAgentLoopHost : IToolCallLoopHost
         SubAgentPromptContext promptContext,
         Func<ChatMessage, Task<SubAgentPostRound>>? postProcessor = null,
         Func<List<(ChatMessage, PromptBuilder.From)>, Task<List<ContextSegment>>>? rebuildFragments = null,
-        Action<(ChatMessage Message, PromptBuilder.From From)>? onMessageAppended = null)
+        Action<(ChatMessage Message, PromptBuilder.From From)>? onMessageAppended = null,
+        SubAgentActivityRun? activity = null)
     {
         _promptContext = promptContext;
         _postProcessor = postProcessor;
         _rebuildFragments = rebuildFragments;
         _onMessageAppended = onMessageAppended;
+        _activity = activity;
     }
 
     public PromptBuilder BuildPromptBuilder(IReadOnlyList<Tool> toolDefinitions)
-        => _promptContext.BuildPromptBuilder(toolDefinitions);
+    {
+        // 每轮请求开始时打点：面板据此显示轮次与「等待模型」阶段。
+        _activity?.BeginRound();
+        return _promptContext.BuildPromptBuilder(toolDefinitions);
+    }
 
     public Task OnStreamDeltaAsync(ResponseEx accumulated, CancellationToken ct)
-        => Task.CompletedTask;
+    {
+        // 流式片段兼作心跳与预览：子代理正在动，面板就不该显示「心跳停滞」。
+        _activity?.ObserveStream(accumulated.Body?.Content);
+        return Task.CompletedTask;
+    }
 
     /// <summary>
     /// 每次 assistant 响应完整接收后：走后处理树 → 并入对话增量 → 按循环意图决定是否重建并继续。
@@ -90,6 +107,11 @@ public class SubAgentLoopHost : IToolCallLoopHost
     public async Task<bool> OnAssistantCompleteAsync(ResponseEx fullResponse, CancellationToken ct)
     {
         var body = fullResponse.Body;
+
+        // 本轮要执行哪些工具：必须在对后处理树的耗时调用之前记录，
+        // 否则面板在整个工具执行期间都看不到「正在调用什么」。
+        if (body.toolCalls is { Count: > 0 } toolCalls)
+            _activity?.BeginToolCalls(toolCalls.Select(t => t.name).ToList());
 
         var round = _postProcessor != null
             ? await _postProcessor(body)
@@ -99,6 +121,7 @@ public class SubAgentLoopHost : IToolCallLoopHost
         var assistant = (SubAgentPromptContext.CloneChatMessage(round.ResponseMessage), PromptBuilder.From.assistant);
         _conversation.Add(assistant);
         _onMessageAppended?.Invoke(assistant);
+        _activity?.MessageAppended();
 
         foreach (var msg in round.Appended)
         {
@@ -112,7 +135,10 @@ public class SubAgentLoopHost : IToolCallLoopHost
             var appended = (SubAgentPromptContext.CloneChatMessage(content), from);
             _conversation.Add(appended);
             _onMessageAppended?.Invoke(appended);
+            _activity?.MessageAppended();
         }
+
+        _activity?.RoundCompleted();
 
         if (round.Suspension != null)
         {

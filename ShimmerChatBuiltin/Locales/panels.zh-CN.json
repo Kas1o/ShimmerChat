@@ -30,7 +30,7 @@
   "panel.mcp_chat.desc": "在本对话中使用已配置的 MCP 端点：提示词模板、工具与资源",
   "panel.variable.desc": "管理对话中的变量，支持 Agent 和 Chat 两种作用域",
   "panel.sub_agent_sessions": "SubAgent 会话",
-  "panel.sub_agent_sessions.desc": "查看、导出、删除 SubAgent 工具产生的持久会话",
+  "panel.sub_agent_sessions.desc": "实时监视正在工作的子智能体，并查看、导出、删除持久会话",
   "panel_example.title": "示例插件面板",
   "panel_example.desc": "这是一个示例插件面板，用于演示如何创建和使用插件面板功能。",
   "panel_example.demo_title": "面板功能演示",

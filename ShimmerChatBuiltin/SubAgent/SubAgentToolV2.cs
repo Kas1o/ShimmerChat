@@ -228,9 +228,11 @@ namespace ShimmerChatBuiltin.SubAgent
                         null));
                 }
 
-                // 续聊：本次 task 作为新的用户消息追加到会话历史
+                // 续聊：本次 task 作为新的用户消息追加到会话历史。
+                // markRunning 必须为 true：旧会话上一次的状态是 Completed / Failed，
+                // 不重置就会让索引一直显示旧状态，面板也不会把它算作进行中。
                 scope.Append(SubAgentSessionMessages.FromPrompt(
-                    new ChatMessage { Content = task }, PromptBuilder.From.user));
+                    new ChatMessage { Content = task }, PromptBuilder.From.user), markRunning: true);
             }
             else
             {
@@ -251,6 +253,9 @@ namespace ShimmerChatBuiltin.SubAgent
 
             using (scope)
             {
+                // 运行登记必须早于任何可能耗时的步骤：面板的「运行监视」靠它判断
+                // 「真的在跑」还是「索引里残留的 Running（无活动）」。
+                using var activity = SubAgentActivityRegistry.Begin(scope.Session, _debugOutput);
                 try
                 {
                     ct.ThrowIfCancellationRequested();
@@ -261,12 +266,13 @@ namespace ShimmerChatBuiltin.SubAgent
                             SharedChatGuid = scope.Session.SharedChatGuid,
                             SharedAgentGuid = scope.Session.SharedAgentGuid
                         },
-                        scope.Session.InteractionPolicy);
+                        scope.Session.InteractionPolicy, activity);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     // 取消是"本轮被中止"，不是工具结果：会话状态留痕后原样上抛，
                     // 让执行节点中止本轮，而不是写回一条 ok:false 的信封继续循环。
+                    activity.Cancel();
                     scope.Fail(ErrorCodes.Cancelled, "The call was cancelled before it finished.");
                     throw;
                 }
@@ -374,12 +380,16 @@ namespace ShimmerChatBuiltin.SubAgent
                 Options = options
             };
 
+            // 恢复路径的校验全部通过后才登记运行：前面的早退是「请求无效」，
+            // 不是一次真正的子代理执行，不能让它出现在运行监视里。
+            using var activity = SubAgentActivityRegistry.Begin(scope.Session, _debugOutput);
             try
             {
-                return await RunAsync(scope, entry, rootNode, ct, options, session.InteractionPolicy);
+                return await RunAsync(scope, entry, rootNode, ct, options, session.InteractionPolicy, activity);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                activity.Cancel();
                 scope.Fail(ErrorCodes.Cancelled, "The resume was cancelled before it finished.");
                 throw;
             }
@@ -475,12 +485,15 @@ namespace ShimmerChatBuiltin.SubAgent
 
         private async Task<ToolResult> RunAsync(SubAgentSessionRunScope scope, SubAgentEntry entry,
             PreGenerationNodeWrapper rootNode, CancellationToken ct,
-            SubAgentToolOptions? options = null, CapabilityPolicy? interactionPolicy = null)
+            SubAgentToolOptions? options = null, CapabilityPolicy? interactionPolicy = null,
+            SubAgentActivityRun? activity = null)
         {
             var config = entry.Config;
             var session = scope.Session;
             var effectiveOptions = options ?? entry.Options;
             var policy = interactionPolicy ?? config.InteractionPolicy;
+
+            activity?.Phase(SubAgentActivityPhase.Preparing);
 
             // 种子消息 = 会话历史（新建会话时只有本次 task；续聊时是旧历史 + 本次 task）
             var seedMessages = session.Messages.ToList();
@@ -503,7 +516,7 @@ namespace ShimmerChatBuiltin.SubAgent
             catch (CapabilityUnavailableException ex)
             {
                 return Fail(scope, config, ErrorCodes.CapabilityUnavailable,
-                    $"[SubAgent Capability Error: {ex.Message}]", ex.Message);
+                    $"[SubAgent Capability Error: {ex.Message}]", ex.Message, activity);
             }
 
             var persistent = new PersistentEnv
@@ -530,7 +543,7 @@ namespace ShimmerChatBuiltin.SubAgent
                 var result = await rootNode.ExecuteAsync(ctx);
                 if (!result.Success)
                     return Fail(scope, config, ErrorCodes.TreeFailed,
-                        $"[SubAgent Tree Error: {result.Message}]", result.Message);
+                        $"[SubAgent Tree Error: {result.Message}]", result.Message, activity);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -538,13 +551,13 @@ namespace ShimmerChatBuiltin.SubAgent
             }
             catch (Exception ex)
             {
-                return Fail(scope, config, ErrorCodes.TreeFailed, $"[SubAgent Tree Error: {ex.Message}]", ex.Message);
+                return Fail(scope, config, ErrorCodes.TreeFailed, $"[SubAgent Tree Error: {ex.Message}]", ex.Message, activity);
             }
 
             if (subEnv.Transient.API == null)
                 return Fail(scope, config, ErrorCodes.NoApi,
                     "Error: No API configured for SubAgent. Add an APISelectNode to the modifier tree.",
-                    "No API configured for SubAgent.");
+                    "No API configured for SubAgent.", activity);
 
             var api = subEnv.Transient.API.ChatClient;
             var tools = subEnv.Transient.Tools;
@@ -615,7 +628,7 @@ namespace ShimmerChatBuiltin.SubAgent
             Action<(ChatMessage Message, PromptBuilder.From From)> onMessageAppended =
                 appended => scope.Append(SubAgentSessionMessages.FromPrompt(appended));
 
-            var host = new SubAgentLoopHost(promptCtx, postProcessor, rebuildFragments, onMessageAppended);
+            var host = new SubAgentLoopHost(promptCtx, postProcessor, rebuildFragments, onMessageAppended, activity);
             var loop = new ToolCallLoop();
 
             try
@@ -631,7 +644,7 @@ namespace ShimmerChatBuiltin.SubAgent
             }
             catch (Exception ex)
             {
-                return Fail(scope, config, ErrorCodes.LoopFailed, $"[SubAgent Error: {ex.Message}]", ex.Message);
+                return Fail(scope, config, ErrorCodes.LoopFailed, $"[SubAgent Error: {ex.Message}]", ex.Message, activity);
             }
             finally
             {
@@ -651,11 +664,12 @@ namespace ShimmerChatBuiltin.SubAgent
             }
 
             if (host.Suspension != null)
-                return Suspend(scope, config, host.Suspension);
+                return Suspend(scope, config, host.Suspension, activity);
 
             var mode = string.IsNullOrWhiteSpace(config.OutputMode) ? "LastMessage" : config.OutputMode;
             var outputText = SubAgentFormatter.Format(mode, host.CurrentContext);
             scope.Complete(outputText);
+            activity?.Complete();
 
             // FullJson 直接嵌入结构化数组，不在信封里再套一层字符串转义。
             object output = mode == "FullJson"
@@ -674,7 +688,8 @@ namespace ShimmerChatBuiltin.SubAgent
         /// 子代理在 ask_user 上挂起：保存 pending、把会话置为 WaitingForInput，
         /// 并向父 Agent 返回普通工具结果（不是失败）。父 Agent 通过 subagent_resume 恢复。
         /// </summary>
-        private ToolResult Suspend(SubAgentSessionRunScope scope, SubAgentConfig config, ToolSuspension suspension)
+        private ToolResult Suspend(SubAgentSessionRunScope scope, SubAgentConfig config, ToolSuspension suspension,
+            SubAgentActivityRun? activity = null)
         {
             var pending = new SubAgentPendingInteraction
             {
@@ -702,12 +717,14 @@ namespace ShimmerChatBuiltin.SubAgent
 
             if (!scope.Suspend(pending))
             {
+                activity?.Fail(ErrorCodes.SessionStoreError);
                 return OkEnvelope(ErrorEnvelope(scope.Session.Id, config.Name,
                     ErrorCodes.SessionStoreError,
                     "The sub-agent suspended but the pending interaction could not be persisted.",
                     scope));
             }
 
+            activity?.Suspend();
             return OkEnvelope(SuspensionEnvelope(scope, config, pending));
         }
 
@@ -739,8 +756,9 @@ namespace ShimmerChatBuiltin.SubAgent
         #region 结果信封
 
         private ToolResult Fail(SubAgentSessionRunScope scope, SubAgentConfig config,
-            string code, string displayMessage, string? detail)
+            string code, string displayMessage, string? detail, SubAgentActivityRun? activity = null)
         {
+            activity?.Fail(code);
             scope.Fail(code, detail ?? displayMessage);
             return OkEnvelope(ErrorEnvelope(scope.Session.Id, config.Name, code, displayMessage, scope));
         }

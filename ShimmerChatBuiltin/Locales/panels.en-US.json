@@ -30,7 +30,7 @@
   "panel.mcp_chat.desc": "Use configured MCP endpoints in this chat: prompts, tools and resources",
   "panel.variable.desc": "Manage variables in conversations, supports Agent and Chat scopes",
   "panel.sub_agent_sessions": "SubAgent Sessions",
-  "panel.sub_agent_sessions.desc": "View, export and delete persistent sessions created by the sub-agent tool",
+  "panel.sub_agent_sessions.desc": "Watch sub-agents that are working right now, and view, export or delete persistent sessions",
   "panel_example.title": "Example Plugin Panel",
   "panel_example.desc": "This is an example plugin panel to demonstrate how to create and use plugin panel functionality.",
   "panel_example.demo_title": "Panel Feature Demo",

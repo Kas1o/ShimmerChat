@@ -1,5 +1,7 @@
-@attribute [PluginPanelAttribute("panel.sub_agent_sessions", "panel.sub_agent_sessions.desc", PanelDisplayPlace.Settings, Order = 4)]
+@attribute [PluginPanelAttribute("panel.sub_agent_sessions", "panel.sub_agent_sessions.desc", PanelDisplayPlace.Settings, Order = 4, Flush = true)]
 
+@using System.Text
+@using SharperLLM.Util
 @using ShimmerChatBuiltin.SubAgent.Sessions
 @using ShimmerChatLib.Generation
 
@@ -12,158 +14,234 @@
 @inject IJSRuntime JS
 @inject ILogger<SubAgentSessionPanel> Logger
 
+@*
+    高信息密度布局：一行工具栏 + 实时监视（正在工作的子智能体）+ 列表 / 记录两栏。
+    高频动作（看「谁在跑」「跑到哪一步」）全部落在第一屏，历史浏览退居两栏。
+    页面声明 Flush：宿主不再渲染外层标题与卡片，面板直接铺满内容区（同生成管理器），
+    标题因此也不需要——侧栏已经选中当前项，页面顶部只留操作行。
+*@
 <div class="sessions-panel">
-    <div class="sessions-header">
-        <div class="sessions-header-title">
-            <h2>
-                @Loc["panel_sub_agent_sessions.title"]
-                <span class="su-badge su-badge-accent">@_totalCount</span>
-            </h2>
-            <p class="su-text-2">@Loc["panel_sub_agent_sessions.desc"]</p>
-        </div>
-        <div class="sessions-header-actions">
-            <label class="sessions-auto-refresh" title="@Loc["panel_sub_agent_sessions.auto_refresh_hint"]">
-                <input type="checkbox" @bind="_autoRefresh" @bind:after="OnAutoRefreshToggled" />
-                <span>@Loc["panel_sub_agent_sessions.auto_refresh"]</span>
-            </label>
-            <select class="su-select su-select-sm sessions-interval"
-                    @bind="_refreshIntervalSeconds"
-                    @bind:after="OnRefreshIntervalChanged"
-                    disabled="@(!_autoRefresh)"
-                    title="@Loc["panel_sub_agent_sessions.auto_refresh_interval"]">
-                <option value="1">1s</option>
-                <option value="3">3s</option>
-                <option value="5">5s</option>
-                <option value="10">10s</option>
-                <option value="30">30s</option>
-            </select>
-            <button class="su-btn su-btn-outline-primary" @onclick="ManualRefresh">
-                <i class="bi bi-arrow-clockwise"></i> @Loc["panel_sub_agent_sessions.refresh"]
+
+    @* ── 工具栏：状态计数即筛选器，右侧是搜索 / 排序 / 刷新 ── *@
+    <div class="sx-toolbar">
+        <div class="sx-chips" role="group" aria-label="@Loc["panel_sub_agent_sessions.filter_label"]">
+            <button type="button" class="sx-chip @(_statusFilter == null ? "is-active" : "")"
+                    @onclick="() => SetStatusFilter(null)">
+                @Loc["panel_sub_agent_sessions.filter_all"]<b>@_counts.Total</b>
+            </button>
+            <button type="button" class="sx-chip is-running @(_statusFilter == SubAgentSessionViewStatus.Running ? "is-active" : "")"
+                    @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.Running)">
+                <span class="sx-dot is-running"></span>@Loc["panel_sub_agent_sessions.status_running"]<b>@_counts.Running</b>
+            </button>
+            <button type="button" class="sx-chip is-waiting @(_statusFilter == SubAgentSessionViewStatus.WaitingForInput ? "is-active" : "")"
+                    @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.WaitingForInput)">
+                @Loc["panel_sub_agent_sessions.status_waiting"]<b>@_counts.WaitingForInput</b>
+            </button>
+            <button type="button" class="sx-chip is-interrupted @(_statusFilter == SubAgentSessionViewStatus.Interrupted ? "is-active" : "")"
+                    title="@Loc["panel_sub_agent_sessions.status_interrupted_hint"]"
+                    @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.Interrupted)">
+                @Loc["panel_sub_agent_sessions.status_interrupted"]<b>@_counts.Interrupted</b>
+            </button>
+            <button type="button" class="sx-chip is-completed @(_statusFilter == SubAgentSessionViewStatus.Completed ? "is-active" : "")"
+                    @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.Completed)">
+                @Loc["panel_sub_agent_sessions.status_completed"]<b>@_counts.Completed</b>
+            </button>
+            <button type="button" class="sx-chip is-failed @(_statusFilter == SubAgentSessionViewStatus.Failed ? "is-active" : "")"
+                    @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.Failed)">
+                @Loc["panel_sub_agent_sessions.status_failed"]<b>@_counts.Failed</b>
             </button>
         </div>
-    </div>
 
-    <div class="sessions-refresh-meta su-text-sm su-text-2">
-        @if (_autoRefresh)
-        {
-            <span><i class="bi bi-broadcast"></i> @Loc.Format("panel_sub_agent_sessions.auto_refresh_on", _refreshIntervalSeconds)</span>
-        }
-        else
-        {
-            <span>@Loc["panel_sub_agent_sessions.auto_refresh_off"]</span>
-        }
-        @if (_lastChangeAt is { } lastChange)
-        {
-            <span>@Loc["panel_sub_agent_sessions.last_change"] @lastChange.ToString("HH:mm:ss")</span>
-        }
-        <span>@Loc.Format("panel_sub_agent_sessions.refresh_scope", _totalCount)</span>
+        <div class="sx-tools">
+            <div class="cfg-searchbox sx-search">
+                <i class="bi bi-search"></i>
+                <input type="search"
+                       placeholder="@Loc["panel_sub_agent_sessions.search_placeholder"]"
+                       aria-label="@Loc["panel_sub_agent_sessions.search_placeholder"]"
+                       @bind="_keyword"
+                       @bind:event="oninput"
+                       @bind:after="OnFilterCriteriaChanged" />
+                @if (!string.IsNullOrEmpty(_keyword))
+                {
+                    <button type="button" class="sx-icon-btn" title="@Loc["panel_sub_agent_sessions.clear_search"]"
+                            @onclick="ClearKeyword">
+                        <i class="bi bi-x-lg"></i>
+                    </button>
+                }
+            </div>
+
+            <select class="su-select su-select-sm sx-sort"
+                    aria-label="@Loc["panel_sub_agent_sessions.sort_label"]"
+                    title="@Loc["panel_sub_agent_sessions.sort_label"]"
+                    @bind="_sort"
+                    @bind:after="OnFilterChanged">
+                <option value="@SubAgentSessionSort.UpdatedDesc">@Loc["panel_sub_agent_sessions.sort_updated"]</option>
+                <option value="@SubAgentSessionSort.CreatedDesc">@Loc["panel_sub_agent_sessions.sort_created"]</option>
+                <option value="@SubAgentSessionSort.MessageCountDesc">@Loc["panel_sub_agent_sessions.sort_messages"]</option>
+                <option value="@SubAgentSessionSort.TitleAsc">@Loc["panel_sub_agent_sessions.sort_title"]</option>
+            </select>
+
+            <div class="sx-refresh">
+                <label class="sx-toggle" title="@Loc["panel_sub_agent_sessions.auto_refresh_hint"]">
+                    <input type="checkbox" @bind="_autoRefresh" @bind:after="OnAutoRefreshToggled" />
+                    <span><i class="bi @(_autoRefresh ? "bi-broadcast" : "bi-broadcast-pin")"></i>@Loc["panel_sub_agent_sessions.auto_refresh"]</span>
+                </label>
+                <select class="su-select su-select-sm sx-interval"
+                        aria-label="@Loc["panel_sub_agent_sessions.auto_refresh_interval"]"
+                        title="@Loc["panel_sub_agent_sessions.auto_refresh_interval"]"
+                        @bind="_refreshIntervalSeconds"
+                        @bind:after="OnRefreshIntervalChanged"
+                        disabled="@(!_autoRefresh)">
+                    <option value="1">1s</option>
+                    <option value="2">2s</option>
+                    <option value="5">5s</option>
+                    <option value="10">10s</option>
+                    <option value="30">30s</option>
+                </select>
+                <button type="button" class="sx-icon-btn" title="@Loc["panel_sub_agent_sessions.refresh"]"
+                        @onclick="ManualRefresh">
+                    <i class="bi bi-arrow-clockwise"></i>
+                </button>
+                <span class="sx-updated su-text-2" title="@Loc["panel_sub_agent_sessions.last_change"]">
+                    <i class="bi bi-clock-history"></i>
+                    @(_lastChangeAt?.ToString("HH:mm:ss") ?? "—")
+                </span>
+                <span class="sx-hint" title="@Loc["panel.sub_agent_sessions.desc"]">
+                    <i class="bi bi-info-circle"></i>
+                </span>
+            </div>
+        </div>
     </div>
 
     @if (_statusMessage.Length > 0)
     {
-        <div class="su-alert @(_statusFailed ? "su-alert-danger" : "su-alert-success")" style="padding:6px 10px;font-size:0.85em;">@_statusMessage</div>
+        <div class="sx-flash @(_statusFailed ? "is-danger" : "is-success")">@_statusMessage</div>
     }
 
     @if (_indexError != null)
     {
-        <div class="su-alert su-alert-danger" style="padding:8px 12px;font-size:0.85em;">
+        <div class="sx-flash is-danger">
             <strong>@Loc["panel_sub_agent_sessions.index_error"]</strong> @_indexError
         </div>
     }
 
-    <div class="sessions-layout">
-        <!-- 一级：按 SubAgent 配置分组的会话列表 -->
-        <aside class="sessions-list-pane su-group">
-            <div class="sessions-list-header">
-                <span class="sessions-list-title">
-                    <i class="bi bi-chat-left-text"></i> @Loc["panel_sub_agent_sessions.list_title"]
-                    @if (_totalCount > 0)
+    @* ── 实时监视：正在工作的子智能体（含刚刚结束的一小段收尾展示） ── *@
+    <section class="sx-live @(_liveRows.Count > 0 ? "has-runs" : "is-idle")" aria-label="@Loc["panel_sub_agent_sessions.live_title"]">
+        @if (_liveRows.Count > 0)
+        {
+            <div class="sx-live-head">
+                <span class="sx-live-title">
+                    @if (_liveActiveCount > 0)
                     {
-                        <span class="su-badge @(_shownCount == _totalCount ? "su-badge-accent" : "su-badge-secondary")">
-                            @(_shownCount == _totalCount ? _totalCount.ToString() : $"{_shownCount}/{_totalCount}")
-                        </span>
+                        <span class="sx-live-pulse"></span>
+                    }
+                    @Loc["panel_sub_agent_sessions.live_title"]<b>@_liveActiveCount</b>
+                    @if (_liveFinishedCount > 0)
+                    {
+                        <span class="sx-live-finished">@Loc.Format("panel_sub_agent_sessions.live_finished_count", _liveFinishedCount)</span>
                     }
                 </span>
-                <button class="sessions-icon-btn"
+                <span class="sx-live-note">
+                    @Loc.Format("panel_sub_agent_sessions.live_note", _refreshIntervalSeconds)
+                    @if (_liveStaleCount > 0)
+                    {
+                        <span class="sx-live-warn"><i class="bi bi-exclamation-triangle-fill"></i>@Loc.Format("panel_sub_agent_sessions.live_stale_count", _liveStaleCount)</span>
+                    }
+                </span>
+            </div>
+
+            <div class="sx-live-list">
+                @foreach (var activity in _liveRows)
+                {
+                    var stale = activity.IsStale(_now);
+                    <button type="button"
+                            class="sx-run @PhaseClass(activity.Phase) @(stale ? "is-stale" : "")"
+                            disabled="@(activity.SessionId == null)"
+                            title="@RunTooltip(activity)"
+                            @onclick="() => OpenActivity(activity)">
+                        <span class="sx-run-dot"></span>
+                        <span class="sx-run-name">
+                            <span class="sx-run-title su-truncate">@activity.Title</span>
+                            <span class="sx-run-config su-truncate">@activity.ConfigName</span>
+                        </span>
+                        <span class="sx-run-activity">
+                            <span class="sx-run-phase">@PhaseLabel(activity)</span>
+                            @if (activity.PendingTools.Count > 0)
+                            {
+                                <code class="sx-run-tool">@ToolSummary(activity)</code>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(activity.Preview))
+                            {
+                                <span class="sx-run-preview su-truncate">@activity.Preview</span>
+                            }
+                            @if (stale)
+                            {
+                                <span class="sx-run-stale">@Loc["panel_sub_agent_sessions.live_stale"]</span>
+                            }
+                        </span>
+                        <span class="sx-run-num" title="@Loc["panel_sub_agent_sessions.live_round"]">R@(activity.Round)</span>
+                        <span class="sx-run-num" title="@Loc["panel_sub_agent_sessions.messages_suffix"]">
+                            <i class="bi bi-chat-square-text"></i>@activity.MessageCount
+                        </span>
+                        <span class="sx-run-num is-duration" title="@Loc["panel_sub_agent_sessions.live_elapsed"]">
+                            <i class="bi bi-clock"></i>@FormatDuration(activity.ElapsedAt(_now))
+                        </span>
+                        <span class="sx-run-beat" title="@BeatTooltip(activity)">
+                            @BeatText(activity)
+                        </span>
+                        <span class="sx-run-open"><i class="bi bi-arrow-right"></i></span>
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="sx-live-idle">
+                <span class="sx-live-title"><i class="bi bi-activity"></i>@Loc["panel_sub_agent_sessions.live_none"]</span>
+                <span class="sx-live-note">@Loc.Format("panel_sub_agent_sessions.live_note", _refreshIntervalSeconds)</span>
+                @if (_counts.Interrupted > 0)
+                {
+                    <button type="button" class="sx-live-warn" @onclick="() => SetStatusFilter(SubAgentSessionViewStatus.Interrupted)">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                        @Loc.Format("panel_sub_agent_sessions.live_interrupted_note", _counts.Interrupted)
+                    </button>
+                }
+            </div>
+        }
+    </section>
+
+    @* ── 列表 / 记录 ── *@
+    <div class="sx-layout">
+        <aside class="sx-list">
+            <div class="sx-list-bar">
+                <span class="sx-list-title">@Loc["panel_sub_agent_sessions.list_title"]</span>
+                <span class="sx-list-count">@(_shownCount == _totalCount ? _totalCount.ToString() : $"{_shownCount}/{_totalCount}")</span>
+                <span class="sx-list-spacer"></span>
+                <button type="button" class="sx-icon-btn"
                         title="@(_allCollapsed ? Loc["panel_sub_agent_sessions.expand_all"] : Loc["panel_sub_agent_sessions.collapse_all"])"
                         @onclick="ToggleCollapseAll">
                     <i class="bi @(_allCollapsed ? "bi-arrows-expand" : "bi-arrows-collapse")"></i>
                 </button>
             </div>
 
-            @if (_totalCount > 0)
-            {
-                <div class="sessions-filters">
-                    <div class="sessions-search">
-                        <i class="bi bi-search"></i>
-                        <input class="su-input su-input-sm"
-                               type="search"
-                               placeholder="@Loc["panel_sub_agent_sessions.search_placeholder"]"
-                               @bind="_keyword"
-                               @bind:event="oninput"
-                               @bind:after="OnFilterCriteriaChanged" />
-                        @if (!string.IsNullOrEmpty(_keyword))
-                        {
-                            <button class="sessions-icon-btn" title="@Loc["panel_sub_agent_sessions.clear_search"]"
-                                    @onclick="ClearKeyword">
-                                <i class="bi bi-x-lg"></i>
-                            </button>
-                        }
-                    </div>
-
-                    <div class="sessions-status-filter">
-                        <button class="sessions-filter-chip @(_statusFilter == null ? "active" : "")"
-                                @onclick="() => SetStatusFilter(null)">
-                            @Loc["panel_sub_agent_sessions.filter_all"] <span class="sessions-filter-count">@_counts.Total</span>
-                        </button>
-                        <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.Running ? "active" : "")"
-                                @onclick="() => SetStatusFilter(SubAgentSessionStatus.Running)">
-                            @Loc["panel_sub_agent_sessions.status_running"] <span class="sessions-filter-count">@_counts.Running</span>
-                        </button>
-                        <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.Completed ? "active" : "")"
-                                @onclick="() => SetStatusFilter(SubAgentSessionStatus.Completed)">
-                            @Loc["panel_sub_agent_sessions.status_completed"] <span class="sessions-filter-count">@_counts.Completed</span>
-                        </button>
-                        <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.WaitingForInput ? "active" : "")"
-                                @onclick="() => SetStatusFilter(SubAgentSessionStatus.WaitingForInput)">
-                            @Loc["panel_sub_agent_sessions.status_waiting"] <span class="sessions-filter-count">@_counts.WaitingForInput</span>
-                        </button>
-                        <button class="sessions-filter-chip @(_statusFilter == SubAgentSessionStatus.Failed ? "active" : "")"
-                                @onclick="() => SetStatusFilter(SubAgentSessionStatus.Failed)">
-                            @Loc["panel_sub_agent_sessions.status_failed"] <span class="sessions-filter-count">@_counts.Failed</span>
-                        </button>
-                    </div>
-
-                    <div class="sessions-sort-row">
-                        <label class="sessions-sort-label" for="sessions-sort">@Loc["panel_sub_agent_sessions.sort_label"]</label>
-                        <select id="sessions-sort" class="su-select su-select-sm"
-                                @bind="_sort"
-                                @bind:after="OnFilterChanged">
-                            <option value="@SubAgentSessionSort.UpdatedDesc">@Loc["panel_sub_agent_sessions.sort_updated"]</option>
-                            <option value="@SubAgentSessionSort.CreatedDesc">@Loc["panel_sub_agent_sessions.sort_created"]</option>
-                            <option value="@SubAgentSessionSort.MessageCountDesc">@Loc["panel_sub_agent_sessions.sort_messages"]</option>
-                            <option value="@SubAgentSessionSort.TitleAsc">@Loc["panel_sub_agent_sessions.sort_title"]</option>
-                        </select>
-                    </div>
-                </div>
-            }
-
-            <div class="sessions-list-scroll">
+            <div class="sx-list-scroll">
                 @if (_totalCount == 0)
                 {
-                    <div class="sessions-empty">
+                    <div class="sx-placeholder is-compact">
                         <i class="bi bi-chat-left-text"></i>
                         <p>@Loc["panel_sub_agent_sessions.empty"]</p>
-                        <p class="su-text-sm su-text-2">@Loc["panel_sub_agent_sessions.empty_hint"]</p>
+                        <p class="su-text-xs su-text-2">@Loc["panel_sub_agent_sessions.empty_hint"]</p>
                     </div>
                 }
                 else if (_renderGroups.Count == 0)
                 {
-                    <div class="sessions-empty">
+                    <div class="sx-placeholder is-compact">
                         <i class="bi bi-search"></i>
                         <p>@Loc["panel_sub_agent_sessions.no_match"]</p>
-                        <p class="su-text-sm su-text-2">@Loc["panel_sub_agent_sessions.no_match_hint"]</p>
-                        <button class="su-btn su-btn-outline su-btn-sm" @onclick="ClearFilters">@Loc["panel_sub_agent_sessions.clear_filters"]</button>
+                        <p class="su-text-xs su-text-2">@Loc["panel_sub_agent_sessions.no_match_hint"]</p>
+                        <button type="button" class="su-btn su-btn-outline su-btn-sm" @onclick="ClearFilters">
+                            @Loc["panel_sub_agent_sessions.clear_filters"]
+                        </button>
                     </div>
                 }
                 else
@@ -171,22 +249,24 @@
                     @foreach (var group in _renderGroups)
                     {
                         var collapsed = IsCollapsed(group.ConfigGuid);
-                        <div class="sessions-group @(collapsed ? "collapsed" : "")">
-                            <div class="sessions-group-header">
-                                <button class="sessions-group-toggle"
-                                        type="button"
+                        <div class="sx-group @(collapsed ? "is-collapsed" : "")">
+                            <div class="sx-group-head">
+                                <button type="button" class="sx-group-toggle"
                                         aria-expanded="@((!collapsed) ? "true" : "false")"
                                         @onclick="() => ToggleGroup(group.ConfigGuid)">
                                     <i class="bi @(collapsed ? "bi-chevron-right" : "bi-chevron-down")"></i>
-                                    <i class="bi bi-robot"></i>
-                                    <span class="su-truncate" title="@group.ConfigName">@group.ConfigName</span>
-                                    <span class="su-badge su-badge-accent">
+                                    <span class="sx-group-name su-truncate" title="@group.ConfigName">@group.ConfigName</span>
+                                    @if (group.LiveCount > 0)
+                                    {
+                                        <span class="sx-group-live" title="@Loc["panel_sub_agent_sessions.status_running"]">
+                                            <span class="sx-live-pulse"></span>@group.LiveCount
+                                        </span>
+                                    }
+                                    <span class="sx-group-count">
                                         @(group.Sessions.Count == group.TotalCount ? group.TotalCount.ToString() : $"{group.Sessions.Count}/{group.TotalCount}")
                                     </span>
                                 </button>
-                                <button class="sessions-icon-btn"
-                                        type="button"
-                                        title="@Loc["panel_sub_agent_sessions.delete_group"]"
+                                <button type="button" class="sx-icon-btn is-danger" title="@Loc["panel_sub_agent_sessions.delete_group"]"
                                         @onclick="() => ShowDeleteGroupConfirmation(group)">
                                     <i class="bi bi-trash"></i>
                                 </button>
@@ -196,33 +276,39 @@
                             {
                                 @foreach (var summary in group.Sessions)
                                 {
+                                    var status = ViewStatus(summary);
                                     var isActive = _selectedSummary?.Id == summary.Id;
-                                    <div class="sessions-list-item @(isActive ? "active" : "")" @onclick="() => SelectSession(summary)">
-                                        <div class="sessions-list-item-main">
-                                            <div class="sessions-list-item-title su-truncate" title="@summary.Title">@summary.Title</div>
-                                            <div class="sessions-list-item-meta">
-                                                <span class="su-badge @StatusBadgeClass(summary.Status)">@StatusLabel(summary.Status)</span>
-                                                <span class="su-text-sm su-text-2">@summary.MessageCount @Loc["panel_sub_agent_sessions.messages_suffix"]</span>
-                                                <span class="su-text-sm su-text-2">@summary.UpdatedAt.ToString("MM-dd HH:mm")</span>
-                                            </div>
-                                            @if (!string.IsNullOrWhiteSpace(summary.LastPreview))
-                                            {
-                                                <div class="sessions-list-item-preview su-truncate" title="@summary.LastPreview">@summary.LastPreview</div>
-                                            }
-                                        </div>
-                                    </div>
+                                    <button type="button" class="sx-row @(isActive ? "is-active" : "")" @onclick="() => SelectSession(summary)">
+                                        <span class="sx-dot @StatusDotClass(status)" title="@StatusLabel(status)"></span>
+                                        <span class="sx-row-main">
+                                            <span class="sx-row-line">
+                                                <span class="sx-row-title su-truncate" title="@summary.Title">@summary.Title</span>
+                                                <span class="sx-row-time">@FormatWhen(summary.UpdatedAt)</span>
+                                            </span>
+                                            <span class="sx-row-line is-sub">
+                                                @if (status != SubAgentSessionViewStatus.Completed)
+                                                {
+                                                    <span class="sx-row-state @StatusTextClass(status)">@StatusLabel(status)</span>
+                                                    <span class="sx-row-sep">·</span>
+                                                }
+                                                <span class="sx-row-preview su-truncate" title="@summary.LastPreview">
+                                                    @(string.IsNullOrWhiteSpace(summary.LastPreview) ? Loc["panel_sub_agent_sessions.messages_none"] : summary.LastPreview)
+                                                </span>
+                                                <span class="sx-row-msgs">@summary.MessageCount</span>
+                                            </span>
+                                        </span>
+                                    </button>
                                 }
 
                                 @if (group.HiddenCount > 0)
                                 {
-                                    <button class="sessions-more-btn" @onclick="() => ShowMore(group.ConfigGuid)">
-                                        <i class="bi bi-chevron-double-down"></i>
-                                        @Loc.Format("panel_sub_agent_sessions.show_more", group.HiddenCount)
+                                    <button type="button" class="sx-more" @onclick="() => ShowMore(group.ConfigGuid)">
+                                        <i class="bi bi-chevron-double-down"></i>@Loc.Format("panel_sub_agent_sessions.show_more", group.HiddenCount)
                                     </button>
                                 }
                                 else if (!FilterActive && group.Sessions.Count > DefaultGroupPageSize)
                                 {
-                                    <button class="sessions-more-btn" @onclick="() => ResetGroupLimit(group.ConfigGuid)">
+                                    <button type="button" class="sx-more" @onclick="() => ResetGroupLimit(group.ConfigGuid)">
                                         @Loc["panel_sub_agent_sessions.show_less"]
                                     </button>
                                 }
@@ -232,32 +318,28 @@
                 }
             </div>
 
-            @if (_totalCount > 0)
-            {
-                <div class="sessions-list-footer su-text-sm su-text-2">
-                    @Loc.Format("panel_sub_agent_sessions.footer", _shownCount, _totalCount)
-                    @if (FilterActive)
-                    {
-                        <span>· @Loc.Format("panel_sub_agent_sessions.footer_filtered", _matchedCount)</span>
-                    }
-                </div>
-            }
+            <div class="sx-list-foot">
+                @Loc.Format("panel_sub_agent_sessions.footer", _shownCount, _totalCount)
+                @if (FilterActive)
+                {
+                    <span>· @Loc.Format("panel_sub_agent_sessions.footer_filtered", _matchedCount)</span>
+                }
+            </div>
         </aside>
 
-        <!-- 二级：会话详情 -->
-        <section class="sessions-detail-pane su-group">
+        <section class="sx-detail">
             @if (_selectedSummary == null)
             {
-                <div class="sessions-empty">
+                <div class="sx-placeholder @(_selectionLost ? "is-warn" : "")">
                     <i class="bi @(_selectionLost ? "bi-exclamation-circle" : "bi-arrow-left-circle")"></i>
                     @if (_selectionLost)
                     {
                         <p>@Loc["panel_sub_agent_sessions.loaded_missing"]</p>
                         @if (!string.IsNullOrWhiteSpace(_selectionLostTitle))
                         {
-                            <p class="su-text-sm su-text-2">@_selectionLostTitle</p>
+                            <p class="su-text-xs su-text-2">@_selectionLostTitle</p>
                         }
-                        <button class="su-btn su-btn-outline su-btn-sm" @onclick="DismissSelectionLost">
+                        <button type="button" class="su-btn su-btn-outline su-btn-sm" @onclick="DismissSelectionLost">
                             @Loc["panel_sub_agent_sessions.dismiss"]
                         </button>
                     }
@@ -269,164 +351,210 @@
             }
             else
             {
-                <div class="sessions-detail-header">
-                    <div class="sessions-detail-title">
-                        <h3>@_selectedSummary.Title</h3>
-                        <div class="sessions-detail-meta">
-                            <span class="su-badge @StatusBadgeClass(_selectedSummary.Status)">@StatusLabel(_selectedSummary.Status)</span>
-                            <span class="su-text-sm su-text-2">
-                                @Loc["panel_sub_agent_sessions.meta_config"] @_selectedSummary.ConfigName
+                var selectedStatus = ViewStatus(_selectedSummary);
+                var live = LiveFor(_selectedSummary.Id);
+
+                <div class="sx-dhead">
+                    <div class="sx-dhead-main">
+                        <div class="sx-dhead-row">
+                            <span class="sx-dot @StatusDotClass(selectedStatus)"></span>
+                            <h3 class="sx-dhead-title" title="@_selectedSummary.Title">@_selectedSummary.Title</h3>
+                            <span class="su-badge @StatusBadgeClass(selectedStatus)">@StatusLabel(selectedStatus)</span>
+                            <span class="sx-dhead-meta su-text-2">
+                                <span title="@Loc["panel_sub_agent_sessions.meta_config"] @_selectedSummary.ConfigName">@_selectedSummary.ConfigName</span>
+                                <span class="sx-dhead-sep">·</span>
+                                <span title="@Loc["panel_sub_agent_sessions.meta_created"] @_selectedSummary.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss")">
+                                    @Loc.Format("panel_sub_agent_sessions.created_short", _selectedSummary.CreatedAt.ToString("MM-dd HH:mm"))
+                                </span>
+                                <span class="sx-dhead-sep">·</span>
+                                <span title="@Loc["panel_sub_agent_sessions.meta_updated"] @_selectedSummary.UpdatedAt.ToString("yyyy-MM-dd HH:mm:ss")">
+                                    @Loc.Format("panel_sub_agent_sessions.updated_short", _selectedSummary.UpdatedAt.ToString("MM-dd HH:mm:ss"))
+                                </span>
+                                <span class="sx-dhead-sep">·</span>
+                                <span>@_selectedSummary.MessageCount @Loc["panel_sub_agent_sessions.messages_suffix"]</span>
                             </span>
-                            <span class="su-text-sm su-text-2">
-                                @Loc["panel_sub_agent_sessions.meta_updated"] @_selectedSummary.UpdatedAt.ToString("yyyy-MM-dd HH:mm:ss")
-                            </span>
-                            <span class="su-text-sm su-text-2">
-                                @Loc["panel_sub_agent_sessions.meta_created"] @_selectedSummary.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss")
-                            </span>
-                        </div>
-                        <div class="sessions-detail-id">
-                            <code>@_selectedSummary.Id</code>
-                            <button class="sessions-icon-btn" title="@Loc["panel_sub_agent_sessions.copy_id"]" @onclick="CopySessionIdAsync">
+                            <span class="sx-dhead-spacer"></span>
+                            <button type="button" class="sx-icon-btn" title="@Loc["panel_sub_agent_sessions.copy_id"]" @onclick="CopySessionIdAsync">
                                 <i class="bi bi-clipboard"></i>
                             </button>
+                            <button type="button" class="sx-icon-btn" title="@Loc["panel_sub_agent_sessions.export"]" @onclick="ExportSessionAsync">
+                                <i class="bi bi-download"></i>
+                            </button>
+                            <button type="button" class="sx-icon-btn is-danger" title="@Loc["panel_sub_agent_sessions.delete"]" @onclick="() => _deleteSessionVisible = true">
+                                <i class="bi bi-trash"></i>
+                            </button>
                         </div>
-                    </div>
-                    <div class="sessions-detail-actions">
-                        <button class="su-btn su-btn-outline-primary su-btn-sm" @onclick="ExportSessionAsync">
-                            <i class="bi bi-download"></i> @Loc["panel_sub_agent_sessions.export"]
-                        </button>
-                        <button class="su-btn su-btn-outline-danger su-btn-sm" @onclick="() => _deleteSessionVisible = true">
-                            <i class="bi bi-trash"></i> @Loc["panel_sub_agent_sessions.delete"]
-                        </button>
+
+                        @if (_sessionLoadError != null)
+                        {
+                            <div class="sx-note is-danger">
+                                <i class="bi bi-exclamation-octagon-fill"></i>
+                                <span><strong>@Loc["panel_sub_agent_sessions.load_error"]</strong> @_sessionLoadError</span>
+                            </div>
+                        }
+                        else if (live != null && !live.IsTerminal)
+                        {
+                            <div class="sx-note is-live">
+                                <span class="sx-live-pulse"></span>
+                                <span class="sx-note-main">
+                                    <b>@PhaseLabel(live)</b>
+                                    @if (live.PendingTools.Count > 0)
+                                    {
+                                        <code>@ToolSummary(live)</code>
+                                    }
+                                    <span class="su-text-2">@Loc.Format("panel_sub_agent_sessions.live_detail", live.Round, FormatDuration(live.ElapsedAt(_now)))</span>
+                                    @if (live.IsStale(_now))
+                                    {
+                                        <span class="sx-text-warning">@Loc["panel_sub_agent_sessions.live_stale"]</span>
+                                    }
+                                </span>
+                            </div>
+                        }
+                        else if (_selectedSession is { Status: SubAgentSessionStatus.WaitingForInput, PendingInteraction: { } pending })
+                        {
+                            <div class="sx-note is-warning">
+                                <i class="bi bi-pause-circle-fill"></i>
+                                <span class="sx-note-main">
+                                    <b>@Loc["panel_sub_agent_sessions.waiting_title"]</b>
+                                    <span class="su-truncate" title="@pending.Title">@pending.Title</span>
+                                    <span class="su-text-2">@Loc["panel_sub_agent_sessions.waiting_hint"]</span>
+                                </span>
+                            </div>
+                        }
+                        else if (selectedStatus == SubAgentSessionViewStatus.Interrupted)
+                        {
+                            <div class="sx-note is-warning">
+                                <i class="bi bi-exclamation-triangle-fill"></i>
+                                <span class="sx-note-main">
+                                    <b>@Loc["panel_sub_agent_sessions.status_interrupted"]</b>
+                                    <span class="su-text-2">@Loc["panel_sub_agent_sessions.status_interrupted_hint"]</span>
+                                </span>
+                            </div>
+                        }
+                        else if (_selectedSession is { Status: SubAgentSessionStatus.Failed })
+                        {
+                            <div class="sx-note is-danger">
+                                <i class="bi bi-x-octagon-fill"></i>
+                                <span class="sx-note-main">
+                                    <code>@_selectedSession.ErrorCode</code>
+                                    <span class="sx-note-ellipsis" title="@_selectedSession.ErrorMessage">@_selectedSession.ErrorMessage</span>
+                                </span>
+                            </div>
+                        }
                     </div>
                 </div>
 
-                <div class="sessions-detail-scroll" @ref="_transcriptRef">
-                    @if (_sessionLoadError != null)
-                    {
-                        <div class="su-alert su-alert-danger" style="padding:8px 12px;font-size:0.85em;">
-                            <strong>@Loc["panel_sub_agent_sessions.load_error"]</strong> @_sessionLoadError
-                        </div>
-                    }
-
-                    @if (_selectedSession is { Status: SubAgentSessionStatus.Failed })
-                    {
-                        <div class="su-alert su-alert-danger sessions-failure" style="padding:8px 12px;font-size:0.85em;">
-                            <div><strong>@_selectedSession.ErrorCode</strong></div>
-                            <div style="white-space:pre-wrap;">@_selectedSession.ErrorMessage</div>
-                        </div>
-                    }
-
-                    @if (_selectedSession is { Status: SubAgentSessionStatus.WaitingForInput, PendingInteraction: { } pending })
-                    {
-                        <div class="su-alert su-alert-warning sessions-failure" style="padding:8px 12px;font-size:0.85em;">
-                            <div><strong>@Loc["panel_sub_agent_sessions.waiting_title"]</strong></div>
-                            <div style="white-space:pre-wrap;">@pending.Title</div>
-                            <div class="su-text-xs su-text-2">@Loc["panel_sub_agent_sessions.waiting_hint"]</div>
-                        </div>
-                    }
-
-                    @if (_selectedSession != null && !string.IsNullOrWhiteSpace(_selectedSession.OutputText))
-                    {
-                        <div class="sessions-output">
-                            <div class="sessions-output-title">@Loc["panel_sub_agent_sessions.output"]</div>
-                            <div class="sessions-output-body">@Display.Render(_selectedSession.OutputText)</div>
-                        </div>
-                    }
-
+                <div class="sx-transcript" @ref="_transcriptRef">
                     @{
                         var total = _selectedSession?.Messages.Count ?? 0;
                         var window = TranscriptWindow;
                     }
 
-                    <div class="sessions-transcript-bar">
-                        <span class="su-text-sm su-text-2">
-                            @if (total == 0)
-                            {
-                                @Loc["panel_sub_agent_sessions.messages_none"]
-                            }
-                            else
-                            {
-                                @Loc.Format("panel_sub_agent_sessions.messages_range", window.Start + 1, window.Start + window.Count, total)
-                            }
-                        </span>
-                        <div class="sessions-transcript-actions">
-                            @if (window.Start > 0)
-                            {
-                                <button class="su-btn su-btn-outline su-btn-sm" @onclick="ShowEarlierMessagesAsync">
-                                    <i class="bi bi-arrow-up-circle"></i>
-                                    @Loc.Format("panel_sub_agent_sessions.show_earlier", Math.Min(SubAgentTranscriptWindow.PageSize, window.Start))
-                                </button>
-                            }
-                            @if (_transcriptStart != null)
-                            {
-                                <button class="su-btn su-btn-ghost su-btn-sm" @onclick="FollowLatest">
-                                    <i class="bi bi-arrow-down-circle"></i> @Loc["panel_sub_agent_sessions.jump_latest"]
-                                </button>
-                            }
-                        </div>
-                    </div>
+                    @if (_selectedSession != null && _outputMarkup is { } outputMarkup)
+                    {
+                        @* 折叠的「最后一次输出」：多数会话里它就是最后一条助手消息，展开才占高度。 *@
+                        <details class="sx-output">
+                            <summary>@Loc["panel_sub_agent_sessions.output"]</summary>
+                            <div class="sx-output-body">@outputMarkup</div>
+                        </details>
+                    }
 
-                    <div class="sessions-messages">
-                        @if (_selectedSession == null)
+                    @if (_selectedSession == null)
+                    {
+                        <div class="sx-placeholder is-compact">
+                            <i class="bi bi-file-earmark-x"></i>
+                            <p>@Loc["panel_sub_agent_sessions.detail_unavailable"]</p>
+                        </div>
+                    }
+                    else if (total == 0)
+                    {
+                        <div class="sx-placeholder is-compact">
+                            <i class="bi bi-chat-square"></i>
+                            <p>@Loc["panel_sub_agent_sessions.messages_none"]</p>
+                        </div>
+                    }
+                    else
+                    {
+                        if (window.Start > 0)
                         {
-                            <div class="sessions-empty">
-                                <i class="bi bi-file-earmark-x"></i>
-                                <p>@Loc["panel_sub_agent_sessions.detail_unavailable"]</p>
-                            </div>
+                            <button type="button" class="sx-more" @onclick="ShowEarlierMessagesAsync">
+                                <i class="bi bi-arrow-up-circle"></i>
+                                @Loc.Format("panel_sub_agent_sessions.show_earlier", Math.Min(SubAgentTranscriptWindow.PageSize, window.Start))
+                            </button>
                         }
-                        else if (total == 0)
+
+                        @foreach (var message in _selectedSession.Messages.Skip(window.Start).Take(window.Count))
                         {
-                            <div class="sessions-empty">
-                                <i class="bi bi-chat-square"></i>
-                                <p>@Loc["panel_sub_agent_sessions.messages_none"]</p>
-                            </div>
+                            var content = message.CurrentVersion;
+                            var markup = content == null ? null : GetMarkup(message, content);
+                            <article class="sx-msg @SenderClass(message.sender)">
+                                <span class="sx-msg-role" title="@SenderLabel(message.sender)">@SenderShortLabel(message.sender)</span>
+                                <div class="sx-msg-main">
+                                    <div class="sx-msg-head">
+                                        <span class="sx-msg-time">@message.timestamp.ToString("HH:mm:ss")</span>
+                                        @if (content?.toolCalls is { Count: > 0 } toolCalls)
+                                        {
+                                            @* 工具名在头部一行内，参数折叠：展开才占高度，且不再重复显示工具名。 *@
+                                            <details class="sx-msg-tools">
+                                                <summary title="@Loc.Format("panel_sub_agent_sessions.tool_arguments", toolCalls.Count)">
+                                                    <i class="bi bi-tools"></i>@ToolNamesSummary(toolCalls)
+                                                    <i class="bi bi-chevron-down sx-msg-tools-caret"></i>
+                                                </summary>
+                                                <div class="sx-msg-tools-body">
+                                                    @foreach (var toolCall in toolCalls)
+                                                    {
+                                                        <div class="sx-msg-arg">
+                                                            <code>@toolCall.name</code>
+                                                            <pre>@toolCall.arguments</pre>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            </details>
+                                        }
+                                    </div>
+
+                                    @if (markup?.ThinkingMarkup is { } thinkingMarkup)
+                                    {
+                                        <details class="sx-msg-thinking" open="@(!_thinkingCollapsed)">
+                                            <summary>@Loc["panel_sub_agent_sessions.thinking"]</summary>
+                                            <div class="sx-msg-thinking-body">@thinkingMarkup</div>
+                                        </details>
+                                    }
+
+                                    @if (content == null)
+                                    {
+                                        <div class="sx-msg-body su-text-2">@Loc["panel_sub_agent_sessions.empty_message"]</div>
+                                    }
+                                    else if (markup is { HasBody: true })
+                                    {
+                                        <div class="sx-msg-body">@markup.Body</div>
+                                    }
+                                </div>
+                            </article>
+                        }
+                    }
+                </div>
+
+                <div class="sx-tfoot">
+                    <span class="su-text-2">
+                        @if (_selectedSession == null || _selectedSession.Messages.Count == 0)
+                        {
+                            @Loc["panel_sub_agent_sessions.messages_none"]
                         }
                         else
                         {
-                            @foreach (var message in _selectedSession.Messages.Skip(window.Start).Take(window.Count))
-                            {
-                                var content = message.CurrentVersion;
-                                <div class="sessions-msg @SenderClass(message.sender)">
-                                    <div class="sessions-msg-head">
-                                        <span class="sessions-msg-role">@SenderLabel(message.sender)</span>
-                                        <span class="sessions-msg-time">@message.timestamp.ToString("yyyy-MM-dd HH:mm:ss")</span>
-                                    </div>
-                                    @if (content == null)
-                                    {
-                                        <div class="sessions-msg-body su-text-2">@Loc["panel_sub_agent_sessions.empty_message"]</div>
-                                    }
-                                    else
-                                    {
-                                        @if (!string.IsNullOrWhiteSpace(content.thinking))
-                                        {
-                                            <details class="sessions-msg-thinking" open="@(!_thinkingCollapsed)">
-                                                <summary>@Loc["panel_sub_agent_sessions.thinking"]</summary>
-                                                <div class="sessions-msg-thinking-body">@RenderThinking(content.thinking)</div>
-                                            </details>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(content.Content))
-                                        {
-                                            <div class="sessions-msg-body">@Display.Render(content.Content)</div>
-                                        }
-                                        @if (content.toolCalls is { Count: > 0 })
-                                        {
-                                            <details class="sessions-toolcalls">
-                                                <summary>@Loc.Format("panel_sub_agent_sessions.tool_calls", content.toolCalls.Count)</summary>
-                                                @foreach (var toolCall in content.toolCalls)
-                                                {
-                                                    <div class="sessions-toolcall">
-                                                        <code>@toolCall.name</code>
-                                                        <pre>@toolCall.arguments</pre>
-                                                    </div>
-                                                }
-                                            </details>
-                                        }
-                                    }
-                                </div>
-                            }
+                            @Loc.Format("panel_sub_agent_sessions.messages_range",
+                                TranscriptWindow.Start + 1, TranscriptWindow.Start + TranscriptWindow.Count, _selectedSession.Messages.Count)
                         }
-                    </div>
+                    </span>
+                    <span class="sx-tfoot-spacer"></span>
+                    <span class="sx-tfoot-id su-text-2" title="@_selectedSummary.Id">@_selectedSummary.Id.ToString("N")[..12]</span>
+                    @if (_transcriptStart != null)
+                    {
+                        <button type="button" class="su-btn su-btn-ghost su-btn-sm" @onclick="FollowLatest">
+                            <i class="bi bi-arrow-down-circle"></i>@Loc["panel_sub_agent_sessions.jump_latest"]
+                        </button>
+                    }
                 </div>
             }
         </section>
@@ -440,8 +568,8 @@
             <h5>@Loc["panel_sub_agent_sessions.delete_title"]</h5>
             <p class="su-mt-2">@Loc.Format("panel_sub_agent_sessions.delete_msg", _selectedSummary.Title)</p>
             <div class="su-modal-footer">
-                <button class="su-btn su-btn-secondary" @onclick="() => _deleteSessionVisible = false">@Loc["panel_sub_agent_sessions.cancel"]</button>
-                <button class="su-btn su-btn-danger" @onclick="DeleteSelectedSession">@Loc["panel_sub_agent_sessions.delete"]</button>
+                <button type="button" class="su-btn su-btn-secondary" @onclick="() => _deleteSessionVisible = false">@Loc["panel_sub_agent_sessions.cancel"]</button>
+                <button type="button" class="su-btn su-btn-danger" @onclick="DeleteSelectedSession">@Loc["panel_sub_agent_sessions.delete"]</button>
             </div>
         </div>
     </div>
@@ -454,8 +582,8 @@
             <h5>@Loc["panel_sub_agent_sessions.delete_group_title"]</h5>
             <p class="su-mt-2">@Loc.Format("panel_sub_agent_sessions.delete_group_msg", _groupToDelete.ConfigName, _groupToDelete.TotalCount)</p>
             <div class="su-modal-footer">
-                <button class="su-btn su-btn-secondary" @onclick="() => _deleteGroupVisible = false">@Loc["panel_sub_agent_sessions.cancel"]</button>
-                <button class="su-btn su-btn-danger" @onclick="DeleteGroup">@Loc["panel_sub_agent_sessions.delete"]</button>
+                <button type="button" class="su-btn su-btn-secondary" @onclick="() => _deleteGroupVisible = false">@Loc["panel_sub_agent_sessions.cancel"]</button>
+                <button type="button" class="su-btn su-btn-danger" @onclick="DeleteGroup">@Loc["panel_sub_agent_sessions.delete"]</button>
             </div>
         </div>
     </div>
@@ -465,6 +593,9 @@
     /// <summary>每个分组默认渲染的会话条数；「显示更多」按批增加，避免一次性渲染上千条。</summary>
     private const int DefaultGroupPageSize = 20;
 
+    /// <summary>渲染缓存上限：超过后整表丢弃，避免长时间停留时字典无限增长。</summary>
+    private const int MarkupCacheLimit = 400;
+
     /// <summary>分组渲染模型：已按筛选 / 排序 / 分组展开上限裁剪，界面不再做计算。</summary>
     private sealed class SessionGroupRender
     {
@@ -473,6 +604,7 @@
         public int TotalCount { get; init; }
         public List<SubAgentSessionSummary> Sessions { get; init; } = [];
         public int HiddenCount { get; init; }
+        public int LiveCount { get; init; }
     }
 
     private sealed class DeleteGroupTarget
@@ -482,18 +614,36 @@
         public int TotalCount { get; init; }
     }
 
+    /// <summary>
+    /// 消息渲染缓存。自动刷新每秒一次，若每次都重新跑 Markdown / 高亮，面板会明显卡顿；
+    /// 键是消息 Id（重读会话后对象会换新，但 Id 稳定），按版本号 + 文本校验失效。
+    /// </summary>
+    private sealed record MessageMarkup(
+        int VersionIndex, string? Content, string? Thinking, MarkupString Body, MarkupString? ThinkingMarkup)
+    {
+        public bool HasBody => !string.IsNullOrEmpty(Body.Value);
+    }
+
     // 索引快照与渲染结果
     private List<SubAgentSessionSummary> _summaries = [];
     private List<SessionGroupRender> _renderGroups = [];
-    private SubAgentSessionStatusCounts _counts = new(0, 0, 0, 0);
+    private SubAgentSessionViewCounts _counts = new(0, 0, 0, 0, 0, 0);
     private int _totalCount;
     private int _shownCount;
     private int _matchedCount;
     private string? _indexError;
 
+    // 实时运行快照（进程内，内存态）
+    private List<SubAgentActivitySnapshot> _liveRows = [];
+    private Dictionary<Guid, SubAgentActivitySnapshot> _activityIndex = [];
+    private int _liveActiveCount;
+    private int _liveFinishedCount;
+    private int _liveStaleCount;
+    private DateTime _now = DateTime.Now;
+
     // 列表筛选状态（内存态，不落盘）
     private string _keyword = "";
-    private SubAgentSessionStatus? _statusFilter;
+    private SubAgentSessionViewStatus? _statusFilter;
     private SubAgentSessionSort _sort = SubAgentSessionSort.UpdatedDesc;
     private readonly HashSet<Guid> _collapsedGroups = [];
     private readonly Dictionary<Guid, int> _groupLimits = [];
@@ -514,9 +664,15 @@
     private double[]? _pendingScrollMetrics;
     private ElementReference _transcriptRef;
 
+    private readonly Dictionary<Guid, MessageMarkup> _markupCache = [];
+
+    /// <summary>「最后一次输出」的渲染结果：随会话重读更新一次，别每次渲染都重跑 Markdown。</summary>
+    private MarkupString? _outputMarkup;
+
     // 自动刷新（内存态：离开面板即停止）
     private bool _autoRefresh = true;
-    private int _refreshIntervalSeconds = 5;
+    private int _refreshIntervalSeconds = 1;
+    private string _liveSignature = "";
     private CancellationTokenSource? _autoRefreshCts;
     private bool _disposed;
     private DateTime? _lastChangeAt;
@@ -620,16 +776,30 @@
 
     #region 刷新
 
-    /// <summary>手动刷新：索引与当前打开的会话详情都重读。</summary>
+    /// <summary>手动刷新：索引、实时运行与当前打开的会话详情都重读。</summary>
     private void ManualRefresh() => RefreshCore(forceDetailReload: true, forceRender: true);
 
     /// <summary>
-    /// 重新读取索引，并在必要时重读当前打开的会话详情。
+    /// 重新读取实时运行快照与索引，并在必要时重读当前打开的会话详情。
     /// 返回 true 表示界面数据发生变化、需要重新渲染；自动刷新在无变化时不渲染，
     /// 避免每几秒重跑一遍会话 Markdown。
     /// </summary>
     private bool RefreshCore(bool forceDetailReload, bool forceRender)
     {
+        var now = DateTime.Now;
+
+        // 先取实时快照：状态判定（进行中 / 无活动）依赖它。
+        var live = SubAgentActivityRegistry.Snapshot(now);
+        var liveSignature = BuildLiveSignature(live);
+        var liveChanged = !string.Equals(_liveSignature, liveSignature, StringComparison.Ordinal);
+        _liveSignature = liveSignature;
+        _liveRows = [.. live];
+        _activityIndex = SubAgentSessionQuery.BuildActivityIndex(live);
+        _liveActiveCount = live.Count(a => !a.IsTerminal);
+        _liveFinishedCount = live.Count(a => a.IsTerminal);
+        _liveStaleCount = live.Count(a => a.IsStale(now));
+        _now = now;
+
         var (summaries, error) = SubAgentSessionStore.List(KVData, DebugOutput);
 
         var indexChanged = !SubAgentSessionQuery.SummariesEqual(_summaries, summaries)
@@ -647,15 +817,42 @@
             detailChanged = ReloadSelectedSessionCore();
         }
 
-        if (indexChanged || detailChanged || forceRender)
+        if (indexChanged || detailChanged || liveChanged || forceRender)
         {
             RebuildList();
             if (indexChanged || detailChanged)
                 _lastChangeAt = DateTime.Now;
-            return indexChanged || detailChanged;
+            return indexChanged || detailChanged || liveChanged;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 实时快照的变化签名。活跃运行的耗时按秒跳变，因此有运行在进行时每个刷新周期都会
+    /// 触发一次渲染——这正是「实时监视」需要的节拍；没有运行时不产生多余渲染。
+    /// </summary>
+    private static string BuildLiveSignature(IReadOnlyList<SubAgentActivitySnapshot> activities)
+    {
+        if (activities.Count == 0)
+            return "";
+
+        var builder = new StringBuilder(activities.Count * 64);
+        var second = DateTime.Now.Ticks / TimeSpan.TicksPerSecond;
+        foreach (var activity in activities)
+        {
+            builder.Append(activity.RunId.ToString("N")).Append('|')
+                .Append((int)activity.Phase).Append('|')
+                .Append(activity.Round).Append('|')
+                .Append(activity.MessageCount).Append('|')
+                .Append(activity.FinishedAt?.Ticks ?? 0).Append('|')
+                .Append(string.Join(',', activity.PendingTools)).Append('|')
+                .Append(activity.Preview).Append('|')
+                .Append(activity.IsTerminal ? 0 : second)
+                .Append('\n');
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>按 Id 把选中项重新定位到最新索引条目；会话已不存在时显式提示，不静默当成未选择。</summary>
@@ -699,6 +896,9 @@
             var messages = read.Session!.Messages;
             _selectedSession = read.Session;
             _sessionLoadError = null;
+            _outputMarkup = string.IsNullOrWhiteSpace(read.Session.OutputText)
+                ? null
+                : Display.Render(read.Session.OutputText);
 
             if (_transcriptStart is { } pinned && (pinned < 0 || pinned >= messages.Count))
                 _transcriptStart = null;
@@ -706,10 +906,12 @@
             if (messages.Count > previousCount)
                 _scrollPending = true;
 
+            PruneMarkupCache(messages);
             return true;
         }
 
         _selectedSession = null;
+        _outputMarkup = null;
         _sessionLoadError = read.Status == SubAgentSessionLoadStatus.NotFound
             ? Loc["panel_sub_agent_sessions.loaded_missing"]
             : read.Error;
@@ -718,10 +920,10 @@
 
     private void RebuildList()
     {
-        _counts = SubAgentSessionQuery.CountByStatus(_summaries);
+        _counts = SubAgentSessionQuery.CountByStatus(_summaries, _activityIndex);
         _totalCount = _counts.Total;
 
-        var groups = SubAgentSessionQuery.BuildGroups(_summaries, _keyword, _statusFilter, _sort);
+        var groups = SubAgentSessionQuery.BuildGroups(_summaries, _activityIndex, _keyword, _statusFilter, _sort);
 
         var renders = new List<SessionGroupRender>(groups.Count);
         var shown = 0;
@@ -745,7 +947,8 @@
                 ConfigName = group.ConfigName,
                 TotalCount = group.TotalCount,
                 Sessions = visible,
-                HiddenCount = group.Sessions.Count - visible.Count
+                HiddenCount = group.Sessions.Count - visible.Count,
+                LiveCount = _activityIndex.Values.Count(a => a.ConfigGuid == group.ConfigGuid && !a.IsTerminal)
             });
         }
 
@@ -758,6 +961,51 @@
         _collapsedGroups.RemoveWhere(id => !live.Contains(id));
         foreach (var stale in _groupLimits.Keys.Where(id => !live.Contains(id)).ToList())
             _groupLimits.Remove(stale);
+    }
+
+    #endregion
+
+    #region 消息渲染缓存
+
+    /// <summary>
+    /// 取消息的渲染结果。自动刷新每秒渲染一次，这里按「消息 Id + 版本 + 文本」复用，
+    /// 只有内容真正变化（新消息、切版本、外部改写）才重新跑 Markdown。
+    /// </summary>
+    private MessageMarkup GetMarkup(Message message, ChatMessage content)
+    {
+        if (_markupCache.TryGetValue(message.Id, out var cached)
+            && cached.VersionIndex == message.CurrentVersionIndex
+            && string.Equals(cached.Content, content.Content, StringComparison.Ordinal)
+            && string.Equals(cached.Thinking, content.thinking, StringComparison.Ordinal))
+        {
+            return cached;
+        }
+
+        var body = string.IsNullOrWhiteSpace(content.Content)
+            ? new MarkupString("")
+            : Display.Render(content.Content);
+
+        MarkupString? thinking = string.IsNullOrWhiteSpace(content.thinking)
+            ? null
+            : RenderThinking(content.thinking!);
+
+        var entry = new MessageMarkup(message.CurrentVersionIndex, content.Content, content.thinking, body, thinking);
+
+        if (_markupCache.Count >= MarkupCacheLimit)
+            _markupCache.Clear();
+        _markupCache[message.Id] = entry;
+        return entry;
+    }
+
+    /// <summary>丢弃不属于当前会话的缓存条目：换会话后旧消息的渲染结果不再有用。</summary>
+    private void PruneMarkupCache(IReadOnlyList<Message> messages)
+    {
+        if (_markupCache.Count == 0)
+            return;
+
+        var alive = messages.Select(m => m.Id).ToHashSet();
+        foreach (var id in _markupCache.Keys.Where(id => !alive.Contains(id)).ToList())
+            _markupCache.Remove(id);
     }
 
     #endregion
@@ -784,7 +1032,7 @@
         OnFilterChanged();
     }
 
-    private void SetStatusFilter(SubAgentSessionStatus? status)
+    private void SetStatusFilter(SubAgentSessionViewStatus? status)
     {
         _statusFilter = status;
         OnFilterCriteriaChanged();
@@ -850,6 +1098,23 @@
         ReloadSelectedSessionCore();
         _scrollPending = true;
         _scrollForce = true;
+    }
+
+    /// <summary>从实时监视跳到对应会话：选中它并回到记录末尾（正在跑的子智能体，尾巴就是现场）。</summary>
+    private void OpenActivity(SubAgentActivitySnapshot activity)
+    {
+        if (activity.SessionId is not { } sessionId)
+            return;
+
+        var summary = _summaries.FirstOrDefault(s => s.Id == sessionId);
+        if (summary == null)
+        {
+            // 运行已经登记但索引还没读到：显式提示，等下一轮刷新，不假装选中了空会话。
+            ShowStatus(Loc["panel_sub_agent_sessions.live_missing"], failed: true);
+            return;
+        }
+
+        SelectSession(summary);
     }
 
     private void DismissSelectionLost()
@@ -924,7 +1189,7 @@
             return;
         }
 
-        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        var bytes = Encoding.UTF8.GetBytes(json);
         using var stream = new MemoryStream(bytes);
         using var streamRef = new DotNetStreamReference(stream);
         await JS.InvokeVoidAsync("downloadFileFromStream", $"subagent-session-{_selectedSummary.Id:N}.json", streamRef);
@@ -951,6 +1216,7 @@
         _transcriptStart = null;
         _selectionLost = false;
         _selectionLostTitle = null;
+        _markupCache.Clear();
         RefreshCore(forceDetailReload: false, forceRender: true);
         ShowStatus(Loc["panel_sub_agent_sessions.deleted"], failed: false);
     }
@@ -1134,28 +1400,162 @@
 
     #region 显示辅助
 
-    private string StatusBadgeClass(SubAgentSessionStatus status) => status switch
+    /// <summary>会话在界面上的状态（需要实时运行快照）。</summary>
+    private SubAgentSessionViewStatus ViewStatus(SubAgentSessionSummary summary)
+        => SubAgentSessionQuery.ResolveStatus(
+            summary, _activityIndex.TryGetValue(summary.Id, out var activity) ? activity : null);
+
+    private SubAgentActivitySnapshot? LiveFor(Guid sessionId)
+        => _activityIndex.TryGetValue(sessionId, out var activity) ? activity : null;
+
+    private string StatusLabel(SubAgentSessionViewStatus status) => status switch
     {
-        SubAgentSessionStatus.Completed => "su-badge-success",
-        SubAgentSessionStatus.Failed => "su-badge-danger",
-        SubAgentSessionStatus.WaitingForInput => "su-badge-warning",
+        SubAgentSessionViewStatus.Running => Loc["panel_sub_agent_sessions.status_running"],
+        SubAgentSessionViewStatus.WaitingForInput => Loc["panel_sub_agent_sessions.status_waiting"],
+        SubAgentSessionViewStatus.Interrupted => Loc["panel_sub_agent_sessions.status_interrupted"],
+        SubAgentSessionViewStatus.Failed => Loc["panel_sub_agent_sessions.status_failed"],
+        _ => Loc["panel_sub_agent_sessions.status_completed"]
+    };
+
+    private string StatusBadgeClass(SubAgentSessionViewStatus status) => status switch
+    {
+        SubAgentSessionViewStatus.Completed => "su-badge-success",
+        SubAgentSessionViewStatus.Failed => "su-badge-danger",
+        SubAgentSessionViewStatus.WaitingForInput => "su-badge-warning",
+        SubAgentSessionViewStatus.Interrupted => "su-badge-secondary",
         _ => "su-badge-accent"
     };
 
-    private string StatusLabel(SubAgentSessionStatus status) => status switch
+    private string StatusDotClass(SubAgentSessionViewStatus status) => status switch
     {
-        SubAgentSessionStatus.Completed => Loc["panel_sub_agent_sessions.status_completed"],
-        SubAgentSessionStatus.Failed => Loc["panel_sub_agent_sessions.status_failed"],
-        SubAgentSessionStatus.WaitingForInput => Loc["panel_sub_agent_sessions.status_waiting"],
-        _ => Loc["panel_sub_agent_sessions.status_running"]
+        SubAgentSessionViewStatus.Completed => "is-completed",
+        SubAgentSessionViewStatus.Failed => "is-failed",
+        SubAgentSessionViewStatus.WaitingForInput => "is-waiting",
+        SubAgentSessionViewStatus.Interrupted => "is-interrupted",
+        _ => "is-running"
     };
+
+    private string StatusTextClass(SubAgentSessionViewStatus status) => status switch
+    {
+        SubAgentSessionViewStatus.Failed => "is-danger",
+        SubAgentSessionViewStatus.WaitingForInput => "is-warning",
+        SubAgentSessionViewStatus.Interrupted => "is-muted",
+        _ => "is-running"
+    };
+
+    /// <summary>阶段的 CSS 状态类：颜色表达「在动 / 等 / 坏了 / 完成」。</summary>
+    private static string PhaseClass(SubAgentActivityPhase phase) => phase switch
+    {
+        SubAgentActivityPhase.Completed => "is-completed",
+        SubAgentActivityPhase.Failed or SubAgentActivityPhase.Abandoned => "is-failed",
+        SubAgentActivityPhase.Cancelled => "is-muted",
+        SubAgentActivityPhase.WaitingForInput => "is-waiting",
+        SubAgentActivityPhase.ToolCalls => "is-tools",
+        _ => "is-running"
+    };
+
+    private string PhaseLabel(SubAgentActivitySnapshot activity) => activity.Phase switch
+    {
+        SubAgentActivityPhase.Preparing => Loc["panel_sub_agent_sessions.phase_preparing"],
+        SubAgentActivityPhase.WaitingForModel => Loc["panel_sub_agent_sessions.phase_model"],
+        SubAgentActivityPhase.Streaming => Loc["panel_sub_agent_sessions.phase_streaming"],
+        SubAgentActivityPhase.ToolCalls => Loc["panel_sub_agent_sessions.phase_tools"],
+        SubAgentActivityPhase.WaitingForInput => Loc["panel_sub_agent_sessions.phase_waiting"],
+        SubAgentActivityPhase.Completed => Loc["panel_sub_agent_sessions.phase_completed"],
+        SubAgentActivityPhase.Cancelled => Loc["panel_sub_agent_sessions.phase_cancelled"],
+        SubAgentActivityPhase.Failed or SubAgentActivityPhase.Abandoned => Loc["panel_sub_agent_sessions.phase_failed"],
+        _ => activity.Phase.ToString()
+    };
+
+    /// <summary>实时行悬停提示：把「为什么是失败 / 停在哪一步」说清楚，不靠颜色猜。</summary>
+    private string RunTooltip(SubAgentActivitySnapshot activity)
+    {
+        var parts = new List<string>
+        {
+            $"{Loc["panel_sub_agent_sessions.live_tooltip_title"]}: {activity.Title}",
+            $"{Loc["panel_sub_agent_sessions.live_tooltip_config"]}: {activity.ConfigName}",
+            $"{Loc["panel_sub_agent_sessions.live_tooltip_phase"]}: {PhaseLabel(activity)}",
+            $"{Loc["panel_sub_agent_sessions.live_tooltip_started"]}: {activity.StartedAt:HH:mm:ss}",
+            $"{Loc["panel_sub_agent_sessions.live_tooltip_beat"]}: {activity.LastActivityAt:HH:mm:ss}"
+        };
+
+        if (activity.IsStale(_now))
+            parts.Add(Loc["panel_sub_agent_sessions.status_interrupted_hint"]);
+
+        if (activity.ErrorCode is { Length: > 0 } code)
+            parts.Add($"code: {code}");
+
+        return string.Join('\n', parts);
+    }
+
+    /// <summary>心跳列悬停提示：区分「最后活动」与「结束时间」。</summary>
+    private string BeatTooltip(SubAgentActivitySnapshot activity)
+        => activity.FinishedAt is { } finished
+            ? $"{Loc["panel_sub_agent_sessions.live_finished_at"]} {finished:HH:mm:ss}"
+            : $"{Loc["panel_sub_agent_sessions.live_heartbeat"]} {activity.LastActivityAt:HH:mm:ss}";
+
+    private static string ToolSummary(SubAgentActivitySnapshot activity)
+    {
+        if (activity.PendingTools.Count == 0)
+            return "";
+
+        var first = activity.PendingTools[0];
+        return activity.PendingTools.Count == 1 ? first : $"{first} +{activity.PendingTools.Count - 1}";
+    }
+
+    /// <summary>一条消息里工具名的紧凑摘要（最多 3 个，其余折成 +N）。</summary>
+    private static string ToolNamesSummary(IReadOnlyList<SharperLLM.API.ToolCall> toolCalls)
+    {
+        var names = string.Join(" · ", toolCalls.Select(c => c.name).Take(3));
+        return toolCalls.Count > 3 ? $"{names} +{toolCalls.Count - 3}" : names;
+    }
+
+    /// <summary>运行时长：分秒级，超过一小时才补小时位。</summary>
+    private static string FormatDuration(TimeSpan elapsed)
+    {
+        if (elapsed < TimeSpan.Zero)
+            elapsed = TimeSpan.Zero;
+
+        return elapsed.TotalHours >= 1
+            ? $"{(int)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
+            : $"{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+    }
+
+    /// <summary>心跳 / 结束时间：用「多久以前」表达，扫一眼就知道是不是还在动。</summary>
+    private static string BeatText(SubAgentActivitySnapshot activity)
+    {
+        var reference = activity.FinishedAt ?? activity.LastActivityAt;
+        var age = DateTime.Now - reference;
+        if (age < TimeSpan.Zero)
+            age = TimeSpan.Zero;
+
+        if (age.TotalSeconds < 1)
+            return "now";
+        if (age.TotalMinutes < 1)
+            return $"{(int)age.TotalSeconds}s";
+        if (age.TotalHours < 1)
+            return $"{(int)age.TotalMinutes}m";
+        return $"{(int)age.TotalHours}h";
+    }
+
+    /// <summary>列表时间：今天只显示时分，跨天补日期，省掉重复的年份。</summary>
+    private static string FormatWhen(DateTime time)
+        => time.Date == DateTime.Now.Date ? time.ToString("HH:mm") : time.ToString("MM-dd HH:mm");
 
     private string SenderClass(string sender) => sender switch
     {
-        Sender.User => "sessions-msg-user",
-        Sender.AI => "sessions-msg-ai",
-        Sender.ToolResult => "sessions-msg-tool",
-        _ => "sessions-msg-system"
+        Sender.User => "is-user",
+        Sender.AI => "is-ai",
+        Sender.ToolResult => "is-tool",
+        _ => "is-system"
+    };
+
+    private string SenderShortLabel(string sender) => sender switch
+    {
+        Sender.User => Loc["panel_sub_agent_sessions.role_user_short"],
+        Sender.AI => Loc["panel_sub_agent_sessions.role_ai_short"],
+        Sender.ToolResult => Loc["panel_sub_agent_sessions.role_tool_short"],
+        _ => Loc["panel_sub_agent_sessions.role_system_short"]
     };
 
     private string SenderLabel(string sender) => sender switch
