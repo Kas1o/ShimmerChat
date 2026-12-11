@@ -97,6 +97,11 @@ namespace ShimmerChatBuiltin.Mcp
 
     /// <summary>
     /// 单个 MCP 端点的持久化配置。仅保存用户意图，不保存任何运行时连接状态。
+    /// <para>
+    /// 端点<b>没有</b>「启用/停用」字段：是否使用只由 Agent 加载清单（聊天侧栏）与前生成节点的
+    /// <c>EndpointId</c>（生成管线）决定。旧数据里的 <c>Enabled</c> 字段在读取时被忽略，
+    /// 不会变成第二套开关。
+    /// </para>
     /// </summary>
     public class McpEndpointConfig
     {
@@ -124,9 +129,6 @@ namespace ShimmerChatBuiltin.Mcp
 
         /// <summary>收藏标记；只影响端点选择器与检索列表的排序。</summary>
         public bool Pinned { get; set; }
-
-        /// <summary>是否启用。禁用的端点在前生成节点与聊天面板中都会被整体跳过。</summary>
-        public bool Enabled { get; set; } = true;
 
         /// <summary>传输类型。</summary>
         public McpTransportType Transport { get; set; } = McpTransportType.Stdio;

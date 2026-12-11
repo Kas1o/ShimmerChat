@@ -28,6 +28,8 @@
   "panel.mcp_toolset.desc": "管理 MCP 服务器端点、工具暴露范围与资源上下文注入",
   "panel.mcp_chat": "MCP 对话",
   "panel.mcp_chat.desc": "在本对话中使用已配置的 MCP 端点：提示词模板、工具与资源",
+  "panel.mcp_agent": "MCP 侧栏配置",
+  "panel.mcp_agent.desc": "选择本 Agent 要求加载的 MCP 端点；只有清单中的端点会出现在聊天侧栏",
   "panel.variable.desc": "管理对话中的变量，支持 Agent 和 Chat 两种作用域",
   "panel.sub_agent_sessions": "SubAgent 会话",
   "panel.sub_agent_sessions.desc": "实时监视正在工作的子智能体，并查看、导出、删除持久会话",

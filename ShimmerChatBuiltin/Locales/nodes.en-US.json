@@ -6,7 +6,6 @@
   "node_err.mcp_endpoint_empty": "No MCP endpoint selected. Choose a configured endpoint in this node.",
   "node_err.mcp_no_endpoints": "No MCP endpoint is configured. Add one in the MCP Toolset settings page.",
   "node_err.mcp_endpoint_not_found": "MCP endpoint '{0}' was not found. Check the identifier in the MCP Toolset settings page.",
-  "node_err.mcp_endpoint_disabled": "MCP endpoint '{0}' ({1}) is disabled.",
   "node_err.mcp_catalog_invalid": "MCP endpoint configuration could not be read: {0}",
   "node_err.mcp_connect_failed": "Failed to connect to MCP endpoint '{0}': {1}",
   "node_err.mcp_tools_failed": "MCP endpoint '{0}' failed to list tools: {1}",

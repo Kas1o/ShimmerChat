@@ -93,10 +93,6 @@
                         <h3>@Loc["mcp_config.basic"]</h3>
                         <p>@Loc["mcp_config.basic_desc"]</p>
                     </div>
-                    <label class="cfg-toggle">
-                        <input type="checkbox" @bind="endpoint.Enabled" />
-                        <span>@Loc["panel_mcp.enabled"]</span>
-                    </label>
                 </div>
 
                 <div class="cfg-grid">
@@ -838,7 +834,6 @@
         public string Id { get => Config.Id; set => Config.Id = value; }
         public string RefKey => Config.Key;
         public string Name { get => Config.Name; set => Config.Name = value; }
-        public bool Enabled { get => Config.Enabled; set => Config.Enabled = value; }
         public bool Pinned { get => Config.Pinned; set => Config.Pinned = value; }
         public McpTransportType Transport { get => Config.Transport; set => Config.Transport = value; }
         public string Command { get => Config.Command; set => Config.Command = value; }

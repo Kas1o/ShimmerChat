@@ -128,6 +128,23 @@ public class McpEndpointCatalogTests
     }
 
     [Fact]
+    public void Load_IgnoresLegacyEnabledField()
+    {
+        // 「启用」功能已移除：旧数据里的 Enabled 字段必须仍可读取（忽略即可），
+        // 且类型上不再存在该属性，避免出现第二套「是否加载」的判断。
+        Assert.Null(typeof(McpEndpointConfig).GetProperty("Enabled"));
+
+        var kv = new InMemoryKvData();
+        kv.Write(McpEndpointCatalog.SpaceId, McpEndpointCatalog.Key,
+            """[{"Id":"legacy","Name":"Legacy","Enabled":false,"Command":"npx"}]""");
+
+        var actual = Assert.Single(McpEndpointCatalog.Load(kv));
+
+        Assert.Equal("legacy", actual.Id);
+        Assert.Equal("Legacy", actual.Name);
+    }
+
+    [Fact]
     public void Load_ThrowsReportableError_WhenJsonBroken()
     {
         var kv = new InMemoryKvData();

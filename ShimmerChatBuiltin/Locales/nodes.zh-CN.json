@@ -6,7 +6,6 @@
   "node_err.mcp_endpoint_empty": "未选择 MCP 端点，请在节点中选择一个已配置的端点。",
   "node_err.mcp_no_endpoints": "尚未配置任何 MCP 端点，请先在 MCP 工具集设置页中添加。",
   "node_err.mcp_endpoint_not_found": "未找到 MCP 端点「{0}」，请核对 MCP 工具集设置页中的标识。",
-  "node_err.mcp_endpoint_disabled": "MCP 端点「{0}」（{1}）已禁用。",
   "node_err.mcp_catalog_invalid": "MCP 端点配置读取失败：{0}",
   "node_err.mcp_connect_failed": "连接 MCP 端点「{0}」失败：{1}",
   "node_err.mcp_tools_failed": "MCP 端点「{0}」获取工具列表失败：{1}",

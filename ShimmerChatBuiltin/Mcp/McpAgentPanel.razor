@@ -1,0 +1,348 @@
+@using Microsoft.Extensions.Logging
+@using ShimmerChatBuiltin.Mcp
+@using ShimmerChatLib.Interface
+@using ShimmerChatLib.Panel
+@inject IKVDataService KVData
+@inject ILocService Loc
+@inject ILogger<McpAgentPanel> Logger
+
+@attribute [PluginPanelAttribute("panel.mcp_agent", "panel.mcp_agent.desc", PanelDisplayPlace.Agent, Order = 35)]
+
+@* Agent 级 MCP 加载清单：这里只列出「本 Agent 要求加载」的端点，
+   聊天侧栏（panel.mcp_chat）据此过滤，未列出的端点不会出现在侧栏。 *@
+<div class="mcp-agent-panel">
+    <p class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_agent.intro"]</p>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="su-alert su-alert-danger su-text-sm su-mb-2">@_error</div>
+    }
+
+    @if (!string.IsNullOrEmpty(_status))
+    {
+        <div class="su-alert su-alert-info su-text-sm su-mb-2">@_status</div>
+    }
+
+    <div class="su-flex su-items-center su-gap-2 su-mb-2 su-flex-wrap">
+        <span class="su-text-sm">@Loc.Format("panel_mcp_agent.count", _rows.Count, _availableCount)</span>
+        <button class="su-btn su-btn-sm" @onclick="Reload" disabled="@_busy">
+            <span class="bi bi-arrow-clockwise"></span> @Loc["panel_mcp_agent.reload"]
+        </button>
+    </div>
+
+    @if (_rows.Count == 0)
+    {
+        <p class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_agent.empty"]</p>
+    }
+    else
+    {
+        @foreach (var row in _rows)
+        {
+            var r = row;
+            <div class="plugin-item su-mb-1 su-p-2" @key="r.Key">
+                <div class="su-flex su-items-center su-gap-2">
+                    <span class="bi bi-plug-fill"></span>
+                    <span class="su-flex-1">
+                        <strong>@r.DisplayName</strong>
+                        @if (!string.IsNullOrEmpty(r.Transport))
+                        {
+                            <span class="su-text-sm su-text-2">— @r.Transport</span>
+                        }
+                    </span>
+                    @if (r.State == RowState.Missing)
+                    {
+                        <span class="su-badge">@Loc["panel_mcp_agent.missing"]</span>
+                    }
+                    <button class="su-btn su-btn-sm su-btn-outline-danger" title="@Loc["panel_mcp_agent.remove"]"
+                            @onclick="() => RemoveAsync(r.Key)" disabled="@_busy">
+                        <span class="bi bi-x"></span>
+                    </button>
+                </div>
+            </div>
+        }
+
+        @if (_rows.Any(r => r.State == RowState.Missing))
+        {
+            <p class="su-text-sm su-text-2 su-mb-1">@Loc["panel_mcp_agent.missing_hint"]</p>
+        }
+    }
+
+    @* ── 添加：从全局端点目录里挑选，默认只列出尚未加入清单的端点 ── *@
+    @if (_catalog.Count > 0 && !_bindingUnreadable)
+    {
+        if (AddableEndpoints.Any())
+        {
+            <div class="su-flex su-gap-2 su-items-center su-mb-2 su-flex-wrap">
+                <select class="su-select su-flex-1" @bind="_selectedKey">
+                    @foreach (var ep in AddableEndpoints)
+                    {
+                        <option value="@ep.Key">@ep.Name</option>
+                    }
+                </select>
+                <button class="su-btn su-btn-primary su-btn-sm" @onclick="AddSelectedAsync"
+                        disabled="@(_busy || string.IsNullOrEmpty(_selectedKey))">
+                    <span class="bi bi-plus"></span> @Loc["panel_mcp_agent.add"]
+                </button>
+                <button class="su-btn su-btn-sm" @onclick="AddAllAsync" disabled="@_busy">
+                    @Loc["panel_mcp_agent.add_all"]
+                </button>
+            </div>
+        }
+        else
+        {
+            <p class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_agent.all_added"]</p>
+        }
+    }
+    else if (_catalog.Count == 0 && string.IsNullOrEmpty(_error))
+    {
+        <p class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_agent.no_catalog"]</p>
+    }
+
+    @* 清空清单需要一个二次确认：它会同时影响聊天侧栏与已保存的加载要求。 *@
+    @if (!_bindingUnreadable && (_rows.Count > 0 || _binding.Endpoints.Count > 0))
+    {
+        if (_confirmReset)
+        {
+            <div class="su-flex su-gap-2 su-items-center">
+                <span class="su-text-sm">@Loc["panel_mcp_agent.reset_confirm"]</span>
+                <button class="su-btn su-btn-danger su-btn-sm" @onclick="ResetAsync" disabled="@_busy">
+                    @Loc["panel_mcp_agent.confirm"]
+                </button>
+                <button class="su-btn su-btn-sm" @onclick="() => _confirmReset = false" disabled="@_busy">
+                    @Loc["panel_mcp_agent.cancel"]
+                </button>
+            </div>
+        }
+        else
+        {
+            <button class="su-btn su-btn-sm su-btn-outline-danger" @onclick="() => _confirmReset = true" disabled="@_busy">
+                @Loc["panel_mcp_agent.reset"]
+            </button>
+        }
+    }
+
+    @* 数据损坏时的唯一出路：显式清空并重写，绝不在读取失败后假装是空清单。 *@
+    @if (_bindingUnreadable)
+    {
+        <button class="su-btn su-btn-danger su-btn-sm" @onclick="ResetAsync" disabled="@_busy">
+            @Loc["panel_mcp_agent.reset_broken"]
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid AgentGuid { get; set; }
+    [Parameter] public Action<IChatPanelEventHandler>? EventHandlerReg { get; set; }
+
+    /// <summary>Agent 编辑器宿主契约；面板必须声明该参数，否则 DynamicComponent 会报错。</summary>
+    [Parameter] public AgentPanelContext? PanelContext { get; set; }
+
+    private enum RowState
+    {
+        Ok,
+        Missing
+    }
+
+    private sealed class Row(string key, McpEndpointConfig? endpoint, RowState state)
+    {
+        public string Key { get; } = key;
+        public McpEndpointConfig? Endpoint { get; } = endpoint;
+        public RowState State { get; } = state;
+
+        public string DisplayName =>
+            !string.IsNullOrWhiteSpace(Endpoint?.Name) ? Endpoint!.Name : Key;
+
+        public string Transport =>
+            Endpoint == null ? "" : McpEndpointSession.Describe(Endpoint);
+    }
+
+    private readonly List<McpEndpointConfig> _catalog = [];
+    private readonly List<Row> _rows = [];
+    private McpAgentBinding _binding = new();
+
+    private string _selectedKey = "";
+    private string _error = "";
+    private string _status = "";
+    private bool _busy;
+    private bool _bindingUnreadable;
+    private bool _confirmReset;
+    private int _availableCount;
+    private Guid? _loadedFor;
+
+    private Guid EffectiveAgentGuid =>
+        AgentGuid != Guid.Empty ? AgentGuid : PanelContext?.TargetGuid ?? Guid.Empty;
+
+    /// <summary>尚未加入清单的端点（已加入的不会再出现在下拉里，避免重复添加）。</summary>
+    private IEnumerable<McpEndpointConfig> AddableEndpoints =>
+        _catalog.Where(e => !_binding.Contains(e.Key));
+
+    protected override Task OnParametersSetAsync()
+    {
+        // 同一路由下切换 Agent 时组件实例会被复用，必须按 AgentGuid 重新加载。
+        var guid = EffectiveAgentGuid;
+        if (_loadedFor == guid) return Task.CompletedTask;
+        _loadedFor = guid;
+
+        _status = "";
+        Reload();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>从存储重新读取端点目录与清单（用户点「重新读取」也走这里）。</summary>
+    private void Reload()
+    {
+        _error = "";
+        _bindingUnreadable = false;
+        _confirmReset = false;
+
+        var guid = EffectiveAgentGuid;
+        if (guid == Guid.Empty)
+        {
+            _catalog.Clear();
+            _binding = new McpAgentBinding();
+            _rows.Clear();
+            _availableCount = 0;
+            _error = Loc["panel_mcp_agent.no_agent"];
+            return;
+        }
+
+        try
+        {
+            _catalog.Clear();
+            _catalog.AddRange(McpEndpointCatalog.Load(KVData));
+        }
+        catch (McpConfigException ex)
+        {
+            Logger.LogError(ex, "[MCP] agent panel failed to load the endpoint catalog: {Message}", ex.Message);
+            _catalog.Clear();
+            _error = Loc.Format("panel_mcp_agent.load_failed", ex.Message);
+        }
+
+        try
+        {
+            _binding = McpAgentBindingStore.Load(KVData, guid);
+        }
+        catch (McpConfigException ex)
+        {
+            // 清单损坏不能当作「没有要求加载」：显式报错并只提供清空重写这一条出口。
+            Logger.LogError(ex, "[MCP] agent panel failed to load the binding: {Message}", ex.Message);
+            _binding = new McpAgentBinding();
+            _bindingUnreadable = true;
+            _error = Loc.Format("panel_mcp_agent.binding_failed", ex.Message);
+        }
+
+        BuildRows();
+    }
+
+    /// <summary>按清单顺序生成展示行；悬空引用单独标注，不静默丢弃。</summary>
+    private void BuildRows()
+    {
+        _rows.Clear();
+        foreach (var key in _binding.Endpoints)
+        {
+            var endpoint = McpEndpointCatalog.Find(_catalog, key);
+            _rows.Add(endpoint == null
+                ? new Row(key, null, RowState.Missing)
+                : new Row(key, endpoint, RowState.Ok));
+        }
+
+        _availableCount = _rows.Count(r => r.State == RowState.Ok);
+        _selectedKey = AddableEndpoints.FirstOrDefault()?.Key ?? "";
+    }
+
+    private async Task AddSelectedAsync()
+    {
+        var endpoint = AddableEndpoints.FirstOrDefault(e => e.Key == _selectedKey);
+        if (endpoint == null)
+        {
+            _status = Loc["panel_mcp_agent.select_first"];
+            BuildRows();
+            return;
+        }
+
+        if (!_binding.Add(endpoint.Key))
+        {
+            _status = Loc.Format("panel_mcp_agent.already", endpoint.Name);
+            BuildRows();
+            return;
+        }
+
+        await PersistAsync(Loc.Format("panel_mcp_agent.added", endpoint.Name));
+    }
+
+    /// <summary>
+    /// 一键把全局端点目录中的全部端点加入清单——迁移旧数据的显式入口。
+    /// 清单表达的是「要求加载」，因此不做任何过滤。
+    /// </summary>
+    private async Task AddAllAsync()
+    {
+        var added = 0;
+        foreach (var endpoint in _catalog)
+        {
+            if (_binding.Add(endpoint.Key)) added++;
+        }
+
+        if (added == 0)
+        {
+            _status = Loc["panel_mcp_agent.nothing_to_add"];
+            BuildRows();
+            return;
+        }
+
+        await PersistAsync(Loc.Format("panel_mcp_agent.added_many", added));
+    }
+
+    private async Task RemoveAsync(string key)
+    {
+        var endpoint = McpEndpointCatalog.Find(_catalog, key);
+        if (!_binding.Remove(key))
+        {
+            _status = Loc.Format("panel_mcp_agent.not_in_list", key);
+            BuildRows();
+            return;
+        }
+
+        // 不在移除时主动让注册表丢弃连接：其它组件（如聊天面板）可能仍持有该端点的租约，
+        // 强行失效会让它正在使用的会话被销毁。连接随租约释放与 2 分钟空闲回收自然淘汰。
+        await PersistAsync(Loc.Format("panel_mcp_agent.removed", endpoint?.Name ?? key));
+    }
+
+    private async Task ResetAsync()
+    {
+        _binding = new McpAgentBinding();
+        _confirmReset = false;
+        await PersistAsync(Loc["panel_mcp_agent.reset_done"]);
+    }
+
+    /// <summary>
+    /// 落盘并刷新展示。写盘失败时以磁盘为准回滚内存状态，避免界面显示一份并没保存的清单。
+    /// </summary>
+    private async Task<bool> PersistAsync(string successMessage)
+    {
+        _busy = true;
+        try
+        {
+            McpAgentBindingStore.Save(KVData, EffectiveAgentGuid, _binding);
+            _bindingUnreadable = false;
+            _error = "";
+            _status = successMessage;
+            BuildRows();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "[MCP] agent MCP binding save failed: {Message}", ex.Message);
+
+            // 写盘失败：先以磁盘为准回滚内存状态（Reload 会清空 _error），再写错误信息，
+            // 否则界面会显示一份并没保存的清单。
+            Reload();
+            _error = Loc.Format("panel_mcp_agent.save_failed", ex.Message);
+            _status = "";
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

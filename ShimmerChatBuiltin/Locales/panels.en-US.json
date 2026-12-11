@@ -28,6 +28,8 @@
   "panel.mcp_toolset.desc": "Manage MCP server endpoints, tool exposure and resource context injection",
   "panel.mcp_chat": "MCP Chat",
   "panel.mcp_chat.desc": "Use configured MCP endpoints in this chat: prompts, tools and resources",
+  "panel.mcp_agent": "MCP Sidebar Config",
+  "panel.mcp_agent.desc": "Choose the MCP endpoints this agent requires; only listed endpoints appear in the chat sidebar",
   "panel.variable.desc": "Manage variables in conversations, supports Agent and Chat scopes",
   "panel.sub_agent_sessions": "SubAgent Sessions",
   "panel.sub_agent_sessions.desc": "Watch sub-agents that are working right now, and view, export or delete persistent sessions",

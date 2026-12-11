@@ -114,10 +114,6 @@ namespace ShimmerChatBuiltin.Mcp
                 return NodeResult.Failure(NodeErrorCodes.ConfigNotFound,
                     loc.Format("node_err.mcp_endpoint_not_found", EndpointId));
 
-            if (!endpoint.Enabled)
-                return NodeResult.Failure(NodeErrorCodes.ConfigNotFound,
-                    loc.Format("node_err.mcp_endpoint_disabled", endpoint.Name, endpoint.Id));
-
             var loggerFactory = env.Persistent.Services?.GetService(typeof(ILoggerFactory)) as ILoggerFactory;
 
             McpEndpointLease lease;

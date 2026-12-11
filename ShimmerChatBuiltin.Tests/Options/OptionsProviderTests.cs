@@ -234,12 +234,12 @@ public class OptionsProviderTests
         [
             new McpEndpointConfig
             {
-                Id = "renamed-fs", Key = "filesystem_1a2b3c4d", Name = "Filesystem", Enabled = true,
+                Id = "renamed-fs", Key = "filesystem_1a2b3c4d", Name = "Filesystem",
                 Transport = McpTransportType.Stdio, Command = "npx", Arguments = ["-y", "server-filesystem"]
             },
             new McpEndpointConfig
             {
-                Id = "remote", Name = "Remote", Enabled = false,
+                Id = "remote", Name = "Remote",
                 Transport = McpTransportType.Http, Url = "https://example.com/mcp"
             }
         ]);
@@ -258,8 +258,7 @@ public class OptionsProviderTests
 
         var remote = options.Single(o => o.Value == "remote");
         remote.Group.Should().Be("Http");
-        remote.Description.Should().Contain("https://example.com/mcp")
-            .And.StartWith("Disabled");
+        remote.Description.Should().Be("https://example.com/mcp");
     }
 
     [Fact]

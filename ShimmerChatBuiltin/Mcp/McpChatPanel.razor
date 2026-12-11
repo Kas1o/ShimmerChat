@@ -66,9 +66,29 @@
         </div>
     }
 
-    @if (!loading && endpoints.Count == 0)
+    @* 清单里的悬空引用：显式列出，方便回到 Agent 设置里修正。 *@
+    @if (_missingKeys.Count > 0)
     {
-        <div class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_chat.no_endpoints"]</div>
+        <div class="su-text-sm mcp-panel-error su-mb-1">
+            @Loc.Format("panel_mcp_chat.missing_list", string.Join(", ", _missingKeys))
+        </div>
+    }
+
+    @if (!loading && endpoints.Count == 0 && _bindingReadable)
+    {
+        @if (_hasBinding)
+        {
+            <div class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_chat.none_resolved"]</div>
+        }
+        else
+        {
+            @* 从未配置清单时不猜测、不静默回退到全部端点：明确要求用户决定要加载什么。 *@
+            <div class="su-text-sm su-text-2 su-mb-2">@Loc["panel_mcp_chat.no_binding"]</div>
+            <button class="su-btn su-btn-sm su-btn-outline-primary su-mb-2"
+                    @onclick="BindAllAsync" disabled="@_bindingBusy">
+                <span class="bi bi-plug"></span> @Loc["panel_mcp_chat.bind_all"]
+            </button>
+        }
     }
 
     @* ── 本面板自己的输入区：不经过主输入框 ── *@
@@ -288,6 +308,18 @@
     private readonly List<EndpointState> states = [];
     private readonly List<(McpEndpointConfig Endpoint, string Message)> failures = [];
 
+    /// <summary>当前 Agent 的加载清单；侧栏只显示清单中「要求加载」的端点。</summary>
+    private McpAgentBinding _binding = new();
+
+    /// <summary>清单是否已由用户配置过（区别于「读取失败」与「配置为空」）。</summary>
+    private bool _hasBinding;
+
+    /// <summary>清单读取成功；false 表示清单损坏，此时不显示任何端点。</summary>
+    private bool _bindingReadable = true;
+
+    private List<string> _missingKeys = [];
+    private bool _bindingBusy;
+
     private bool loading;
     private bool autoReload = true;
     private string panelMessage = "";
@@ -297,6 +329,7 @@
     private CancellationTokenSource? _loadCts;
     private bool _disposed;
     private Guid? _loadedForChat;
+    private Guid? _loadedForAgent;
 
     /// <summary>failures 会被多个并行连接任务写入，必须串行化。</summary>
     private readonly object _uiGate = new();
@@ -324,10 +357,13 @@
         //
         // 关键：绝不在这里 await 连接。OnParametersSetAsync 返回前 Blazor 不会提交渲染，
         // 而 MCP 握手可能耗时数十秒（失败的端点要等满握手超时），会把整个对话界面卡住。
-        var chatChanged = _loadedForChat != ChatGuid;
+        // 侧栏内容按 (对话, Agent) 归属：任一变化都必须重新解析加载清单。
+        var agentGuid = ResolveAgentGuid();
+        var contextChanged = _loadedForChat != ChatGuid || _loadedForAgent != agentGuid;
         _loadedForChat = ChatGuid;
+        _loadedForAgent = agentGuid;
 
-        if (!chatChanged && (states.Count > 0 || loading))
+        if (!contextChanged && (states.Count > 0 || loading))
             return Task.CompletedTask;
 
         insertedText = "";
@@ -362,6 +398,11 @@
                 _stateSnapshot = [];
                 _failureSnapshot = [];
             }
+
+            _missingKeys = [];
+            _hasBinding = false;
+            _bindingReadable = true;
+            endpoints = [];
         }
         catch (Exception ex)
         {
@@ -439,9 +480,56 @@
         }
         insertedText = "";
 
+        // 清掉上一轮的清单状态：本轮的解析结果由下面的加载流程重新写入。
+        // 先清空 endpoints，避免读取失败时页头仍显示上一轮的端点数量。
+        endpoints = [];
+        _missingKeys = [];
+        _hasBinding = false;
+        _bindingReadable = true;
+
         try
         {
-            endpoints = McpEndpointCatalog.Load(KVData).Where(e => e.Enabled).ToList();
+            // 侧栏只显示「本 Agent 要求加载」的端点：先读全局目录，再按清单解析。
+            var agentGuid = ResolveAgentGuid();
+            if (agentGuid == Guid.Empty)
+            {
+                endpoints = [];
+                _binding = new McpAgentBinding();
+                _hasBinding = false;
+                _bindingReadable = false;
+                _missingKeys = [];
+                loading = false;
+                PanelFail(new McpEndpointConfig { Id = "agent", Name = "MCP" }, Loc["panel_mcp_chat.no_agent"]);
+                await SafeRefreshAsync();
+                return;
+            }
+
+            var catalog = McpEndpointCatalog.Load(KVData);
+
+            try
+            {
+                _binding = McpAgentBindingStore.Load(KVData, agentGuid);
+                _bindingReadable = true;
+            }
+            catch (McpConfigException bindingEx)
+            {
+                // 清单损坏不能当成「没有要求加载」：显式报错，且不显示任何端点。
+                _binding = new McpAgentBinding();
+                _bindingReadable = false;
+                _hasBinding = false;
+                endpoints = [];
+                _missingKeys = [];
+                loading = false;
+                PanelFail(new McpEndpointConfig { Id = "binding", Name = "MCP" },
+                    Loc.Format("panel_mcp_chat.binding_load_failed", bindingEx.Message));
+                await SafeRefreshAsync();
+                return;
+            }
+
+            var resolution = McpAgentBindingStore.Resolve(_binding, catalog);
+            endpoints = [.. resolution.Loadable];
+            _missingKeys = [.. resolution.MissingKeys];
+            _hasBinding = _binding.Endpoints.Count > 0;
         }
         catch (McpConfigException ex)
         {
@@ -536,6 +624,60 @@
     /// <summary>交互式操作（提示词渲染 / 资源读取）的超时，避免面板按钮永远卡在「处理中」。</summary>
     private static CancellationTokenSource CreateOperationTimeout() =>
         new(TimeSpan.FromSeconds(McpTimeouts.HttpRequestSeconds));
+
+    /// <summary>当前 Agent 的 Guid：优先取宿主契约里的活对象，旧宿主回退到 AgentGuid 参数。</summary>
+    private Guid ResolveAgentGuid() => PanelContext?.Agent.Guid ?? AgentGuid;
+
+    /// <summary>
+    /// 把全局端点目录中的全部端点一次性写入当前 Agent 的加载清单。
+    /// <para>
+    /// 这是旧行为（侧栏显示全部端点）的显式迁移入口：只在用户点击时执行，
+    /// 加载过程绝不自动写配置、也不静默回退到「全部端点」。
+    /// </para>
+    /// </summary>
+    private async Task BindAllAsync()
+    {
+        var agentGuid = ResolveAgentGuid();
+        if (agentGuid == Guid.Empty)
+        {
+            PanelFail(new McpEndpointConfig { Id = "agent", Name = "MCP" }, Loc["panel_mcp_chat.no_agent"]);
+            await SafeRefreshAsync();
+            return;
+        }
+
+        _bindingBusy = true;
+        await SafeRefreshAsync();
+
+        var saved = false;
+        try
+        {
+            var catalog = McpEndpointCatalog.Load(KVData);
+            var binding = new McpAgentBinding();
+            foreach (var endpoint in catalog)
+                binding.Add(endpoint.Key);
+
+            McpAgentBindingStore.Save(KVData, agentGuid, binding);
+            saved = true;
+        }
+        catch (Exception ex)
+        {
+            // 配置损坏或 KV 写盘失败：面板内提示，不弹窗，也不假装成功。
+            LoggerFactory?.CreateLogger("ShimmerChat.Mcp.Panel")
+                .LogError(ex, "[MCP] failed to create the agent loading list: {Message}", ex.Message);
+            PanelFail(new McpEndpointConfig { Id = "binding", Name = "MCP" },
+                Loc.Format("panel_mcp_chat.binding_save_failed", ex.Message));
+        }
+        finally
+        {
+            _bindingBusy = false;
+        }
+
+        // 失败时不能走重载：重载会清空错误列表，把刚写下的提示一起抹掉。
+        if (saved)
+            StartReload();
+        else
+            await SafeRefreshAsync();
+    }
 
     /// <summary>组件已释放时不再触发重绘，避免后台任务在 circuit 关闭后抛异常。</summary>
     private async ValueTask SafeRefreshAsync()

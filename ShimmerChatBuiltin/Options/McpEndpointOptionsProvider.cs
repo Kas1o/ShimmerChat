@@ -40,19 +40,13 @@ namespace ShimmerChatBuiltin.Options
             if (endpoints.Count == 0)
                 return [];
 
-            var disabled = OptionsProviderLoc.Get(services, "options.disabled", "Disabled");
-
             return endpoints.Select(endpoint =>
             {
                 var label = string.IsNullOrWhiteSpace(endpoint.Name) ? endpoint.Id : endpoint.Name;
-                var target = endpoint.Transport == McpTransportType.Stdio
+                var description = endpoint.Transport == McpTransportType.Stdio
                     ? string.Join(' ', new[] { endpoint.Command }.Concat(endpoint.Arguments))
                         .Trim()
                     : endpoint.Url;
-
-                var description = endpoint.Enabled
-                    ? target
-                    : string.IsNullOrWhiteSpace(target) ? disabled : $"{disabled} · {target}";
 
                 return new NodePropertyOption(
                     endpoint.Key,
