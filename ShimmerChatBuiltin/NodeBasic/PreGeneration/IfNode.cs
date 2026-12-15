@@ -15,7 +15,11 @@ namespace ShimmerChatBuiltin.NodeBasic.PreGeneration
         Is,
         Contains,
         IsNot,
-        NotContains
+        NotContains,
+        GreaterThan,
+        GreaterThanOrEqual,
+        LessThan,
+        LessThanOrEqual
     }
 
     public enum OnConvertFailBehavior
@@ -121,6 +125,10 @@ namespace ShimmerChatBuiltin.NodeBasic.PreGeneration
                     ConditionOperator.IsNot => l != r,
                     ConditionOperator.Contains => l == r,
                     ConditionOperator.NotContains => l != r,
+                    ConditionOperator.GreaterThan => l > r,
+                    ConditionOperator.GreaterThanOrEqual => l >= r,
+                    ConditionOperator.LessThan => l < r,
+                    ConditionOperator.LessThanOrEqual => l <= r,
                     _ => false
                 };
             }

@@ -163,5 +163,20 @@
   "node_err.compact_request_prompt_empty": "Request Compact: the prompt message must not be empty.",
   "node_err.compact_request_no_response": "Request Compact: a pending request was found but there is no assistant response message to capture.",
   "node_err.compact_request_not_before_response": "Request Compact: the pending request message is not before the current response. Remove the stale request or restart from a clean history.",
-  "node_err.compact_request_empty": "Request Compact: the assistant response is empty; nothing was captured."
+  "node_err.compact_request_empty": "Request Compact: the assistant response is empty; nothing was captured.",
+  "node.post_fallback_execute": "Post Fallback Execute",
+  "node.post_fallback_execute.desc": "Runs the post-generation fallback list in order and stops at the first successful node. If every branch fails, the round fails. Side effects of failed branches are not rolled back.",
+  "node.post_context_length_usage": "Context Length (Usage)",
+  "node.post_context_length_usage.desc": "Reads OpenAI Chat Completion usage.total_tokens from this round's generation metadata and writes it to SharedState. Fails when the field is missing or malformed.",
+  "node.post_context_length_tokenizer": "Context Length (Tokenizer)",
+  "node.post_context_length_tokenizer.desc": "Tokenizes the pre-generation context fragments and this round's response with the configured Tokenizer, then writes their total to SharedState. Fails when the Tokenizer is not configured or cannot be loaded/encoded.",
+  "node_err.post_fallback_empty": "Post Fallback Execute: the fallback node list is empty.",
+  "node_err.post_fallback_all_failed": "Post Fallback Execute: every fallback node failed.",
+  "node_err.context_length_ss_key_empty": "Context Length: the SharedState key must not be empty.",
+  "node_err.context_length_unknown_source": "Context Length: unsupported generation metadata source '{0}'.",
+  "node_err.context_length_usage_missing": "Context Length (Usage): the response has no usable usage.total_tokens.",
+  "node_err.context_length_tokenizer_not_configured": "Context Length (Tokenizer): the Tokenizer file path is not configured. Set the Model path in the Tokenizer settings panel.",
+  "node_err.context_length_tokenizer_file_missing": "Context Length (Tokenizer): the Tokenizer file does not exist: {0}",
+  "node_err.context_length_tokenizer_load_failed": "Context Length (Tokenizer): failed to load the Tokenizer: {0}",
+  "node_err.context_length_tokenizer_encode_failed": "Context Length (Tokenizer): encoding failed: {0}"
 }

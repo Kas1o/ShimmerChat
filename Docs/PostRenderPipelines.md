@@ -127,7 +127,10 @@ PostChat.Remove(env, target);
 | `PostToolCallNode` | **执行本轮工具调用**，结果写入对话并置 `Continue` |
 | `PostLoopDirectiveNode` | 显式设置循环指令 |
 | `PostMessageNode` | 追加消息，或覆盖本轮响应文本 |
-| `PostIfNode` | 按响应文本 / 工具名 / 共享状态 / KV 条件分支 |
+| `PostIfNode` | 按响应文本 / 工具名 / 共享状态 / KV 条件分支，支持数值相等、包含与大于/小于比较 |
+| `PostFallbackExecuteNode` | 按顺序尝试后处理回退列表，返回第一个成功结果；全部失败则本轮失败 |
+| `PostContextLengthFromUsageNode` | 从本轮生成元信息读取总上下文长度（目前支持 OpenAI Chat Completion `usage.total_tokens`）并写入 SharedState |
+| `PostContextLengthFromTokenizerNode` | 用配置的 Tokenizer 统计上下文片段与本轮响应的 token 总数并写入 SharedState |
 | `PostSubAgentNode` | 用子智能体处理响应文本（内部跑独立的轮次循环） |
 | `PostDebugOutputNode` | 将 LLM 响应写入调试输出 |
 | `AutoChatNameNode` | 根据对话内容自动命名会话 |
@@ -147,6 +150,24 @@ PostChat.Remove(env, target);
 待处理状态保存在提示消息的持久化 `Metadata["compact_request"]` 中，生成中断后仍可识别。
 注意该节点每次执行且没有待处理请求时都会发起一次压缩请求，需要按条件触发时请放进 `PostIfNode` 分支。
 完整语义、存储格式与排查见 [Compact 系统](使用方法/CompactSystem.md)。
+
+### 上下文长度与回退（PostContextLength / PostFallbackExecute）
+
+`PostContextLengthFromUsageNode` 和 `PostContextLengthFromTokenizerNode` 都把本轮总上下文长度
+按整型 token 数写入指定的 `PostGenerationEnv.SharedState` 键（SharedState 与 Pre 管线、跨轮次共用）：
+
+- Usage 节点只识别 OpenAI Chat Completion 的 `usage.total_tokens`；生成元信息缺失、找不到
+  `usage`/`total_tokens` 或字段格式非法都会显式失败，不会因此写入 SharedState。
+- Tokenizer 节点读取 Tokenizer 配置面板保存的 `Tokenize/local_vocab_path`，统计 `PreFragments`
+  的正文/thinking/工具调用文本与本轮响应文本之和。未配置、文件缺失、加载或编码失败都显式失败。
+  结果不包含角色标记、工具定义和图像等协议开销，属于本地估算。
+- 两个节点都要求 SharedState 键非空，失败路径不覆盖已有键值。
+
+`PostFallbackExecuteNode` 与 Pre 管线的 `FallbackExecuteNode` 语义一致：按顺序执行回退列表，
+返回第一个成功结果，避免被错误的长度来源阻断本轮；全部失败时返回 `COMMON_ERROR`，详情中带上
+各分支的错误码与消息。**失败分支的副作用不会回滚**，因此适合把只读探测或“成功后才写状态”的节点
+放进回退列表。可把 Usage 节点放在前面、Tokenizer 节点放在后面，组合成不依赖 provider usage 的
+长度采集。Compact 的完整触发示例见 [Compact 系统](使用方法/CompactSystem.md#按上下文长度自动触发-compact后生成)。
 
 ### 消息顺序契约
 

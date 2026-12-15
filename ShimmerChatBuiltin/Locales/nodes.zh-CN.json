@@ -163,5 +163,20 @@
   "node_err.compact_request_prompt_empty": "请求 compact：提示消息不能为空。",
   "node_err.compact_request_no_response": "请求 compact：存在待处理请求，但没有可捕获的 assistant 响应消息。",
   "node_err.compact_request_not_before_response": "请求 compact：待处理的提示消息不在当前响应之前。请移除过期请求或从干净的历史重新开始。",
-  "node_err.compact_request_empty": "请求 compact：assistant 响应为空，未捕获 compact 数据。"
+  "node_err.compact_request_empty": "请求 compact：assistant 响应为空，未捕获 compact 数据。",
+  "node.post_fallback_execute": "后处理回退执行",
+  "node.post_fallback_execute.desc": "按顺序执行后处理回退列表，遇到第一个成功的节点即停止；全部失败时整轮失败。失败分支的副作用不会回滚。",
+  "node.post_context_length_usage": "上下文长度（Usage）",
+  "node.post_context_length_usage.desc": "从本轮响应的生成元信息读取 OpenAI Chat Completion 的 usage.total_tokens 并写入 SharedState；字段不存在或格式非法时失败。",
+  "node.post_context_length_tokenizer": "上下文长度（Tokenizer）",
+  "node.post_context_length_tokenizer.desc": "用 Tokenizer 对前生成上下文片段和本轮响应编码并求和，把总长度写入 SharedState；未配置 Tokenizer 或加载/编码失败时失败。",
+  "node_err.post_fallback_empty": "后处理回退执行：回退节点列表为空。",
+  "node_err.post_fallback_all_failed": "后处理回退执行：所有回退节点都失败了。",
+  "node_err.context_length_ss_key_empty": "上下文长度：SharedState 键不能为空。",
+  "node_err.context_length_unknown_source": "上下文长度：不支持的生成元信息来源 '{0}'。",
+  "node_err.context_length_usage_missing": "上下文长度（Usage）：响应中没有可用的 usage.total_tokens。",
+  "node_err.context_length_tokenizer_not_configured": "上下文长度（Tokenizer）：尚未配置 Tokenizer 文件路径，请在 Tokenizer 配置面板中设置 Model 路径。",
+  "node_err.context_length_tokenizer_file_missing": "上下文长度（Tokenizer）：Tokenizer 文件不存在：{0}",
+  "node_err.context_length_tokenizer_load_failed": "上下文长度（Tokenizer）：Tokenizer 加载失败：{0}",
+  "node_err.context_length_tokenizer_encode_failed": "上下文长度（Tokenizer）：编码失败：{0}"
 }

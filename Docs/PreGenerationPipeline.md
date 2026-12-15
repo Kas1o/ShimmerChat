@@ -140,7 +140,8 @@ public class PreGenerationPreset
 | `ToolPresetNode` | 按 `PresetId` 加载预设中的工具列表（留空时用 `IsDefault` 的预设） |
 | `ToolInstantiateNode` | 实例化单个工具 |
 | `CodeActNode` | 加入 CodeAct C# 工具，脚本可调用本轮全部工具，并读取已构建的上下文（Fragments / SharedState / API，见 [CodeAct.md](CodeAct.md)） |
-| `IfNode` / `AdvancedIfNode` | 条件分支 |
+| `IfNode` / `AdvancedIfNode` | 条件分支（`IfNode` 支持数值大于/小于等比较，`AdvancedIfNode` 支持 C# 表达式） |
+| `FallbackExecuteNode` | 按顺序执行回退列表，返回第一个成功结果 |
 | `SubAgentNode` | 嵌套子代理调用 |
 | `DynPromptNode` | 动态模板提示 |
 | `DynPromptSlotNode` | 预留 DynPrompt 注入槽（空消息 + 元数据标记） |

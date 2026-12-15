@@ -111,6 +111,10 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
                     PostConditionOperator.IsNot => l != r,
                     PostConditionOperator.Contains => l == r,
                     PostConditionOperator.NotContains => l != r,
+                    PostConditionOperator.GreaterThan => l > r,
+                    PostConditionOperator.GreaterThanOrEqual => l >= r,
+                    PostConditionOperator.LessThan => l < r,
+                    PostConditionOperator.LessThanOrEqual => l <= r,
                     _ => false
                 };
             }
@@ -140,6 +144,10 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
         Is,
         IsNot,
         Contains,
-        NotContains
+        NotContains,
+        GreaterThan,
+        GreaterThanOrEqual,
+        LessThan,
+        LessThanOrEqual
     }
 }

@@ -77,7 +77,60 @@ Compact 系统把很长的聊天历史压缩成一段摘要，后续生成只发
 
 如果当前响应带工具调用，节点会先跳过，等后续纯文本回复再发起 compact 请求；模型在收到提示后如果又调用了工具，也会保留待处理标记，等下一次纯文本响应再捕获。
 
-注意：`请求 compact` **每次被执行且没有待处理请求时都会发起一次压缩请求**。如果不想每轮都压缩，请把它放进 `后处理条件分支` 的分支里，或只在需要压缩的后生成预设里使用。提示请求的待处理标记保存在提示消息的持久化 `Metadata` 中，生成中断后仍能被识别。
+注意：`请求 compact` **每次被执行且没有待处理请求时都会发起一次压缩请求**。如果不想每轮都压缩，请把它放进 `后处理条件分支` 的分支里，或只在需要压缩的后生成预设里使用。按上下文长度触发的完整搭建见[下文](#按上下文长度自动触发-compact后生成)。提示请求的待处理标记保存在提示消息的持久化 `Metadata` 中，生成中断后仍能被识别。
+
+---
+
+## 按上下文长度自动触发 compact（后生成）
+
+后生成阶段可以先把本轮总上下文长度写入 SharedState，再用 `后处理条件分支` 判断是否达到阈值，达到时才执行 `请求 compact`。
+
+### 计算本轮上下文长度
+
+有两个节点，都是把结果按整型 token 数写入指定的 SharedState 键：
+
+| 节点 | 数据来源 | 适用场景 |
+|------|----------|----------|
+| `上下文长度（Usage）` | 本轮响应的生成元信息 `usage.total_tokens`（OpenAI Chat Completion） | provider 返回 usage，数值精确 |
+| `上下文长度（Tokenizer）` | 用配置的 Tokenizer 编码 `PreFragments` 的每条片段文本与本轮响应文本后求和 | provider 不返回 usage，或需要本地估算 |
+
+规则：
+
+- `上下文长度（Usage）` 只识别 OpenAI Chat Completion 的 `usage.total_tokens`。响应没有生成元信息、没有 `usage`、缺少 `total_tokens` 或字段类型非法时直接失败（`DATA_MISSING` / `PARSE_ERROR`），不会写入 SharedState。
+- `上下文长度（Tokenizer）` 读取 Tokenizer 配置面板保存的 `Tokenize/local_vocab_path`。未配置、文件不存在、加载失败或编码失败都会显式失败。它统计片段与本轮响应的正文、thinking 和工具调用文本，**不包含**角色标记、工具定义、图像等协议开销，因此只是估算值，不等同于 provider 计费 token。
+- 两个节点都要求 SharedState 键非空。SharedState 由 Pre 管线与后生成管线跨轮共用，因此后生成写入的值可以被后续节点、后续轮次读取。
+- 推荐用 `后处理回退执行` 组合两者：先尝试 Usage，字段缺失时自动回退到 Tokenizer，只有所有分支都失败才终止本轮：
+
+```text
+后处理回退执行
+├─ 上下文长度（Usage）       SharedState 键 = context_tokens
+└─ 上下文长度（Tokenizer）   SharedState 键 = context_tokens
+```
+
+`后处理回退执行` 从上到下执行回退列表，遇到第一个成功的节点即停止；所有分支失败时本轮失败，并在错误详情里列出每个分支的错误码与消息。失败分支的副作用**不会回滚**，所以上面的 Usage 节点只在读取成功后写 SharedState，回退到 Tokenizer 时不会留下无效值。回退列表为空会直接失败。
+
+### 达到阈值时请求 compact
+
+把上一步接进 `后处理条件分支`，选择 `SharedState` 数据源，使用数值比较运算符（`GreaterThanOrEqual`、`GreaterThan`、`LessThan` 等）判断阈值：
+
+```text
+后处理回退执行
+├─ 上下文长度（Usage）       键 = context_tokens
+└─ 上下文长度（Tokenizer）   键 = context_tokens
+  → 后处理条件分支
+      数据源: SharedState
+      SharedState 键: context_tokens
+      运算符: GreaterThanOrEqual
+      值: 8000
+      Then: 请求 compact
+```
+
+要点：
+
+1. 阈值比较针对的是**本轮回复之后**的总上下文长度：Tokenizer 节点把本轮响应计入，Usage 的 `total_tokens` 也包含 completion。
+2. `后处理条件分支` 读取不到 SharedState 键（或值为空）时走 Else 分支，不会误触发 compact；如果长度节点直接失败且没有被回退列表兜住，整轮生成会失败，不会继续。
+3. `请求 compact` 只放在 Then 分支里。它在每次执行且没有待处理请求时都会发起压缩请求，条件分支负责限制触发时机；工具调用轮次仍由 `请求 compact` 自己跳过，等后续纯文本回复再捕获。
+4. 这套 SharedState 触发方式只作用于后生成的 `请求 compact`；前生成的 `自动 compact` 仍按自己的消息数/字符数阈值触发，不读取这个 SharedState 键。
 
 ---
 

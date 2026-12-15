@@ -82,6 +82,31 @@ public class IfNodeTests : NodeTestBase
     }
 
     [Fact]
+    public async Task NumericGreaterThan_ExecutesThen()
+    {
+        var thenNode = new Mock<IPreGenerationNode>();
+        thenNode.Setup(n => n.ExecuteAsync(It.IsAny<PreNodeExecutionContext>()))
+            .ReturnsAsync(NodeResult.SuccessResult());
+
+        var env = new PreGenerationEnv(CreatePersistentEnv());
+        env.Transient.SharedState["tokens"] = 8001;
+
+        var node = new IfNode
+        {
+            Source = ConditionSource.SharedState,
+            SharedStateKey = "tokens",
+            Operator = ConditionOperator.GreaterThan,
+            Value = "8000",
+            Then = new PreGenerationNodeWrapper(thenNode.Object)
+        };
+
+        var result = await node.ExecuteAsync(CreateContext(env));
+
+        result.Success.Should().BeTrue();
+        thenNode.Verify(n => n.ExecuteAsync(It.IsAny<PreNodeExecutionContext>()), Times.Once);
+    }
+
+    [Fact]
     public async Task Then_Fails_PropagatesFailure()
     {
         var thenNode = new Mock<IPreGenerationNode>();

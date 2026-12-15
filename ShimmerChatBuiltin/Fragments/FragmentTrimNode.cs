@@ -1,7 +1,7 @@
-using System.Collections.Concurrent;
 using SharperLLM.Util;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
+using ShimmerChatBuiltin.Tokenization;
 
 namespace ShimmerChatBuiltin.Fragments
 {
@@ -36,11 +36,6 @@ namespace ShimmerChatBuiltin.Fragments
         /// </summary>
         [NodeProperty("prop.fragment_trim.keep_first_system", HintKey = "prop.fragment_trim.keep_first_system.hint")]
         public bool KeepFirstSystem { get; set; } = true;
-
-        /// <summary>
-        /// Tokenizer 实例缓存（按解析后的绝对路径缓存），跨节点实例和生成会话共享。
-        /// </summary>
-        private static readonly ConcurrentDictionary<string, Tokenizers.HuggingFace.Tokenizer.Tokenizer> TokenizerCache = new();
 
         public Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
         {
@@ -98,40 +93,30 @@ namespace ShimmerChatBuiltin.Fragments
             bool hasFirstSystem, ContextSegment? firstSystem)
         {
             var kvData = context.Env.Persistent.KVData;
-            var rawPath = kvData.Read("Tokenize", "local_vocab_path");
-
-            if (string.IsNullOrWhiteSpace(rawPath))
+            var load = TokenizerAccess.Load(kvData);
+            if (!load.Success)
             {
-                return NodeResult.Failure(
-                    NodeErrorCodes.ConfigNotFound,
-                    "FragmentTrim: Tokenizer 路径未配置，请在 Tokenizer 配置面板中设置 Model 路径。");
+                return load.Failure switch
+                {
+                    TokenizerLoadFailure.MissingConfig => NodeResult.Failure(
+                        NodeErrorCodes.ConfigNotFound,
+                        "FragmentTrim: Tokenizer 路径未配置，请在 Tokenizer 配置面板中设置 Model 路径。",
+                        load.Detail),
+                    TokenizerLoadFailure.FileNotFound => NodeResult.Failure(
+                        NodeErrorCodes.ConfigNotFound,
+                        $"FragmentTrim: Tokenizer 文件不存在: {load.ResolvedPath}",
+                        load.Detail),
+                    _ => NodeResult.Failure(
+                        NodeErrorCodes.ServiceError,
+                        $"FragmentTrim: Tokenizer 加载失败: {load.Detail}",
+                        load.Detail)
+                };
             }
 
-            string resolvedPath;
-            if (Path.IsPathRooted(rawPath))
-            {
-                resolvedPath = rawPath;
-            }
-            else
-            {
-                resolvedPath = Path.GetFullPath(Path.Combine(
-                    AppContext.BaseDirectory, rawPath));
-            }
-
-            if (!File.Exists(resolvedPath))
-            {
-                return NodeResult.Failure(
-                    NodeErrorCodes.ConfigNotFound,
-                    $"FragmentTrim: Tokenizer 文件不存在: {resolvedPath}");
-            }
-
-            var tokenizer = TokenizerCache.GetOrAdd(resolvedPath, path =>
-            {
-                return Tokenizers.HuggingFace.Tokenizer.Tokenizer.FromFile(path);
-            });
+            var tokenizer = load.Tokenizer!;
 
             var tokenCounts = fragments.Select(s =>
-                tokenizer.Encode(s.Message.Content, true).FirstOrDefault()?.Ids?.Count ?? 0).ToList();
+                TokenizerAccess.CountTokens(tokenizer, s.Message.Content)).ToList();
 
             var totalTokens = 0;
             var removeIndices = new HashSet<int>();

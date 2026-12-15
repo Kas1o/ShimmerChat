@@ -27,7 +27,8 @@ public abstract class PostNodeTestBase
         ChatMessage response,
         IReadOnlyList<IToolV2>? tools = null,
         bool withStore = true,
-        Dictionary<string, object>? sharedState = null)
+        Dictionary<string, object>? sharedState = null,
+        IReadOnlyList<ContextSegment>? preFragments = null)
     {
         var persistent = new PersistentEnv
         {
@@ -41,7 +42,7 @@ public abstract class PostNodeTestBase
             MessageStore = withStore ? StoreMock.Object : null
         };
 
-        var env = new PostGenerationEnv(response, Array.Empty<ContextSegment>(), persistent,
+        var env = new PostGenerationEnv(response, preFragments ?? Array.Empty<ContextSegment>(), persistent,
             tools, sharedState: sharedState);
 
         return new PostNodeExecutionContext(env);
