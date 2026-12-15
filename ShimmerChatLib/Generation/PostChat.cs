@@ -18,13 +18,28 @@ namespace ShimmerChatLib.Generation
             ChatMessage message,
             string sender,
             IReadOnlyList<MessageImage>? images = null)
+            => Append(env, message, sender, images, null);
+
+        /// <summary>
+        /// 追加一条消息并附带持久化 Metadata（在写入存储前一并落库，
+        /// 避免“先落库再补写 Metadata”产生两次写入与中间状态）。
+        /// </summary>
+        public static Message Append(
+            PostGenerationEnv env,
+            ChatMessage message,
+            string sender,
+            IReadOnlyList<MessageImage>? images,
+            IReadOnlyDictionary<string, object>? metadata)
         {
             var msg = new Message
             {
                 message = message,
                 sender = sender,
                 timestamp = DateTime.Now,
-                Images = images is { Count: > 0 } ? [.. images] : null
+                Images = images is { Count: > 0 } ? [.. images] : null,
+                Metadata = metadata == null
+                    ? new Dictionary<string, object>()
+                    : new Dictionary<string, object>(metadata)
             };
 
             env.Chat.AddMessage(msg);

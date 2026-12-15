@@ -131,8 +131,22 @@ PostChat.Remove(env, target);
 | `PostSubAgentNode` | 用子智能体处理响应文本（内部跑独立的轮次循环） |
 | `PostDebugOutputNode` | 将 LLM 响应写入调试输出 |
 | `AutoChatNameNode` | 根据对话内容自动命名会话 |
+| `RequestCompactNode` | 追加可选 Role 的提示消息并继续下一轮，把下一轮 assistant 回复捕获为 compact 锚点（见 [Compact 系统](使用方法/CompactSystem.md)） |
 
 默认预设 `__default__` 为：`PostDebugOutputNode` → `AutoChatNameNode` → `PostToolCallNode`。
+
+### 请求 compact（RequestCompactNode）
+
+`RequestCompactNode` 是 compact 系统在 Post 管线的产生者：
+
+1. 没有待处理请求时，追加一条可选 Role（默认 `user`）的提示消息，要求模型输出交接摘要，并设置 `LoopDirective = Continue`；
+2. 下一轮 assistant 响应到达后，把响应正文写入该响应消息的 `Metadata["compact"]`，以该消息为新的 compact 锚点；
+   默认移除临时提示消息（`RemovePromptMessage`）；
+3. 用户可见的提示消息角色、提示词与是否移除提示消息都可配置。
+
+待处理状态保存在提示消息的持久化 `Metadata["compact_request"]` 中，生成中断后仍可识别。
+注意该节点每次执行且没有待处理请求时都会发起一次压缩请求，需要按条件触发时请放进 `PostIfNode` 分支。
+完整语义、存储格式与排查见 [Compact 系统](使用方法/CompactSystem.md)。
 
 ### 消息顺序契约
 

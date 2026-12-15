@@ -42,6 +42,10 @@ Render Modifier Tree ──→ GetContent/UpdateContent 链式处理 ──→ �
 后处理树负责回合控制：工具调用处理与循环继续/停止都在里面完成，
 因此"按工具名停止""注入提醒再续轮""压缩历史后继续"这类规则可以用节点表达。
 
+> 例外说明：`AutoCompactNode` 在前生成阶段会把 compact 摘要锚点消息及 Metadata 持久化到对话，
+> 这是 Pre 管线中唯一允许写入消息的节点；compact 锚点、哈希与消费者规则见
+> [Compact 系统](使用方法/CompactSystem.md)。
+
 ---
 
 ## 环境能力（GenerationContext）

@@ -107,6 +107,18 @@ namespace ShimmerChatLib
         /// 存储方式由 <c>IImageAttachmentService</c> 决定，可能是内联 Base64 或文件名引用。
         /// </summary>
         public List<MessageImage>? Images { get; set; } = null;
+
+        private Dictionary<string, object> _metadata = new();
+
+        /// <summary>
+        /// 消息级持久化元数据，随消息一起写入 <see cref="Interface.IMessageStoreService"/>。
+        /// 键与值由各功能自行约定；compact 系统使用 <c>ShimmerChatLib.Compaction.CompactMetadata</c> 读写。
+        /// </summary>
+        public Dictionary<string, object> Metadata
+        {
+            get => _metadata;
+            set => _metadata = value ?? new Dictionary<string, object>();
+        }
         
         // 生成状态属性（替代原来的 IsStreaming）
         private MessageGenerationState _generationState = MessageGenerationState.Completed;

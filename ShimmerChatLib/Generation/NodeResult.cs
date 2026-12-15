@@ -95,5 +95,8 @@ namespace ShimmerChatLib.Generation
 
         /// <summary> 找到多个带标记的注入槽，注入位置不唯一 </summary>
         public const string InjectionSlotAmbiguous = "INJECTION_SLOT_AMBIGUOUS";
+
+        /// <summary> compact 摘要的哈希与当前会话前缀不一致 </summary>
+        public const string CompactHashMismatch = "COMPACT_HASH_MISMATCH";
     }
 }

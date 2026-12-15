@@ -1,5 +1,6 @@
 using SharperLLM.API;
 using SharperLLM.Util;
+using ShimmerChatLib.Compaction;
 
 namespace ShimmerChatBuiltin.Tests.Generation.Nodes;
 
@@ -67,6 +68,25 @@ public class SpecialRoleImageCarrierNodeTests : NodeTestBase
         // 原始片段不被就地修改
         original.Message.Images.Should().ContainSingle();
         fragments[0].Message.Should().NotBeSameAs(original.Message);
+    }
+
+    [Fact]
+    public async Task CarrierFragment_KeepsMessageProvenanceForCompactFiltering()
+    {
+        var original = Segment(PromptBuilder.From.system, "rules", null, "AAA");
+        original.Metadata[MessageSegmentMetadata.MessageIdKey] = Guid.NewGuid().ToString();
+        original.Metadata[MessageSegmentMetadata.PersistentMetadataKey] =
+            new Dictionary<string, object> { ["custom"] = "value" };
+        var ctx = CreateContext();
+        ctx.Env.Transient.Fragments.Add(original);
+
+        await new SpecialRoleImageCarrierNode().ExecuteAsync(ctx);
+
+        var carrier = ctx.Env.Transient.Fragments[1];
+        carrier.Metadata[MessageSegmentMetadata.MessageIdKey]
+            .Should().Be(original.Metadata[MessageSegmentMetadata.MessageIdKey]);
+        ((Dictionary<string, object>)carrier.Metadata[MessageSegmentMetadata.PersistentMetadataKey])["custom"]
+            .Should().Be("value");
     }
 
     [Fact]

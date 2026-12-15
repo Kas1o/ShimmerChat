@@ -144,6 +144,8 @@ public class PreGenerationPreset
 | `SubAgentNode` | 嵌套子代理调用 |
 | `DynPromptNode` | 动态模板提示 |
 | `DynPromptSlotNode` | 预留 DynPrompt 注入槽（空消息 + 元数据标记） |
+| `AutoCompactNode` | 按阈值用当前环境 API 自动生成 compact 摘要，并插入持久化锚点消息（见 [Compact 系统](使用方法/CompactSystem.md)） |
+| `ApplyCompactNode` | 在 `AppendChatMessagesNode` 之后用最新 compact 锚点替换被压缩前缀 |
 
 ### 复杂角色片段 `AdvancedFragmentNode`
 
@@ -165,6 +167,14 @@ OpenAI 客户端对 `tool_result` 消息的图像与其他角色使用同一套�
 
 是否接受 `tool` 角色携带图像取决于目标端点；端点只允许 `user` 携带 `image_url` 时，仍需加入 `SpecialRoleImageCarrierNode` 把图像搬到伪 `user` 消息。
 
+### Compact 系统
+
+`AutoCompactNode`、`ApplyCompactNode` 与后生成树的 `RequestCompactNode` 组成 compact 系统。
+前生成自动 compact 必须放在 `APISelectNode` 之后、`AppendChatMessagesNode` 之前；它会把摘要锚点消息及其
+持久化 `Metadata` 写入对话与消息存储，是 Pre 管线中显式允许写消息的例外。
+`ApplyCompactNode` 必须放在 `AppendChatMessagesNode` 之后。使用方式与最小搭建见
+[Compact 系统使用说明](使用方法/CompactSystem.md)。
+
 ### 特殊角色图像搬运 `SpecialRoleImageCarrierNode`
 
 OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`system` / `assistant` / `tool` 携带图像属于部分兼容端点的扩展（SharperLLM 客户端会原样序列化这些角色的图像）。该节点把这些角色消息中的图像拆到一条相邻的伪 `user` 消息里，原消息保留文本、`tool_calls`、`tool_call_id`、`thinking` 与自定义参数，两者通过片段 `Metadata["image_carrier_group"]` 标记为同一组（伪消息另有 `Metadata["image_carrier"] = "synthetic"`）。
@@ -181,6 +191,11 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
 ### 加载聊天历史 `AppendChatMessagesNode`
 
 从 `PersistentEnv.Chat.Messages` 实时读取对话消息追加到 Fragments（执行期间对 `chat.Messages` 的修改立即可见），同时是**图像附件的解析点**与**工具调用完整性**的唯一检查点（悬空的 assistant 工具调用默认注入占位 tool_result 并留痕，`FailFast` 改为直接失败，错误码 `PARSE_ERROR`）。
+
+每个片段还会转发来源消息的持久化 Metadata 与来源标识：
+`Metadata["message_id"]`、`Metadata["message_order"]`、`Metadata["message_metadata"]`。
+悬空工具调用生成的占位片段也会带上所属 assistant 的来源标识，后续组合节点（例如 `ApplyCompactNode`）
+据此删除整个被压缩前缀，不再重复读取 Chat 历史。
 
 | 属性 | 说明 |
 |------|------|
@@ -308,6 +323,9 @@ public static class NodeErrorCodes
 
     /// <summary>找到多个带标记的注入槽，注入位置不唯一。</summary>
     public const string InjectionSlotAmbiguous = "INJECTION_SLOT_AMBIGUOUS";
+
+    /// <summary>compact 摘要的哈希与当前会话前缀不一致。</summary>
+    public const string CompactHashMismatch = "COMPACT_HASH_MISMATCH";
 }
 ```
 

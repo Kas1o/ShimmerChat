@@ -1,4 +1,5 @@
 using SharperLLM.Util;
+using ShimmerChatLib.Compaction;
 using ShimmerChatLib.Generation;
 
 namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
@@ -58,6 +59,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
             List<ChatImage>? pendingToolImages = null;
             List<string>? pendingToolCallIds = null;
             string? pendingToolGroupId = null;
+            ContextSegment? pendingToolOrigin = null;
 
             void FlushToolRun()
             {
@@ -69,11 +71,13 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                     ? $"Image attachment(s) returned by the preceding tool result(s) (tool_call_id: {ids}):"
                     : "Image attachment(s) returned by the preceding tool result(s):";
 
-                rebuilt.Add(CreateCarrier(pendingToolImages, note, pendingToolGroupId!, PromptBuilder.From.tool_result));
+                rebuilt.Add(CreateCarrier(pendingToolImages, note, pendingToolGroupId!,
+                    PromptBuilder.From.tool_result, pendingToolOrigin));
 
                 pendingToolImages = null;
                 pendingToolCallIds = null;
                 pendingToolGroupId = null;
+                pendingToolOrigin = null;
             }
 
             foreach (var segment in fragments)
@@ -91,6 +95,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                         pendingToolImages.AddRange(CloneImages(segment.Message.Images));
                         if (!string.IsNullOrWhiteSpace(segment.Message.id))
                             pendingToolCallIds.Add(segment.Message.id!);
+                        pendingToolOrigin = segment;
 
                         rebuilt.Add(WithGroup(
                             segment,
@@ -117,7 +122,8 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                         CloneImages(segment.Message.Images),
                         "Image attachment(s) from the preceding system message:",
                         groupId,
-                        PromptBuilder.From.system));
+                        PromptBuilder.From.system,
+                        segment));
                     continue;
                 }
 
@@ -130,7 +136,8 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                         CloneImages(segment.Message.Images),
                         "Image attachment(s) from the following assistant message:",
                         groupId,
-                        PromptBuilder.From.assistant));
+                        PromptBuilder.From.assistant,
+                        segment));
                     rebuilt.Add(WithGroup(segment, CloneWithoutImages(segment.Message), groupId));
                     continue;
                 }
@@ -211,8 +218,20 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
             IReadOnlyList<ChatImage> images,
             string text,
             string groupId,
-            PromptBuilder.From sourceRole)
+            PromptBuilder.From sourceRole,
+            ContextSegment? provenanceSource)
         {
+            var metadata = new Dictionary<string, object>
+            {
+                [GroupMetadataKey] = groupId,
+                [CarrierMetadataKey] = "synthetic",
+                ["image_carrier_source_role"] = sourceRole.ToString()
+            };
+
+            // 伪 user 是原消息的派生片段：继承来源标记，前缀压缩时一起被过滤
+            if (provenanceSource != null)
+                MessageSegmentMetadata.CopyProvenance(metadata, provenanceSource.Metadata);
+
             return new ContextSegment
             {
                 Message = new ChatMessage
@@ -222,12 +241,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                 },
                 From = PromptBuilder.From.user,
                 SourceType = typeof(SpecialRoleImageCarrierNode),
-                Metadata = new Dictionary<string, object>
-                {
-                    [GroupMetadataKey] = groupId,
-                    [CarrierMetadataKey] = "synthetic",
-                    ["image_carrier_source_role"] = sourceRole.ToString()
-                }
+                Metadata = metadata
             };
         }
     }

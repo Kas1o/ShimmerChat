@@ -1,5 +1,6 @@
 using SharperLLM.Util;
 using ShimmerChatLib;
+using ShimmerChatLib.Compaction;
 
 namespace ShimmerChatBuiltin.Tests.Generation.Nodes;
 
@@ -29,6 +30,26 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         ctx.Env.Transient.Fragments.Should().HaveCount(1);
         ctx.Env.Transient.Fragments[0].From.Should().Be(PromptBuilder.From.user);
         ctx.Env.Transient.Fragments[0].Message.Content.Should().Be("hello");
+    }
+
+    [Fact]
+    public async Task MessageFragment_ForwardsPersistentMetadataAndOrigin()
+    {
+        var node = new AppendChatMessagesNode();
+        var env = new PreGenerationEnv(CreatePersistentEnv());
+        var message = CreateMsg(Sender.User, "hello");
+        message.Metadata["custom"] = "value";
+        env.Persistent.Chat.AddMessage(message);
+        var ctx = CreateContext(env);
+
+        await node.ExecuteAsync(ctx);
+
+        var fragment = ctx.Env.Transient.Fragments.Single();
+        fragment.Metadata[MessageSegmentMetadata.MessageIdKey].Should().Be(message.Id.ToString());
+        fragment.Metadata[MessageSegmentMetadata.MessageOrderKey].Should().Be(message.Order);
+        var forwarded = fragment.Metadata[MessageSegmentMetadata.PersistentMetadataKey]
+            .Should().BeOfType<Dictionary<string, object>>().Subject;
+        forwarded["custom"].Should().Be("value");
     }
 
     [Fact]
@@ -227,6 +248,8 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         placeholder.From.Should().Be(PromptBuilder.From.tool_result);
         placeholder.Message.id.Should().Be("c2");
         placeholder.Message.Content.Should().Contain("no_result");
+        placeholder.Metadata[MessageSegmentMetadata.MessageIdKey]
+            .Should().Be(env.Persistent.Chat.Messages[1].Id.ToString());
 
         // 只改 prompt，不动对话
         env.Persistent.Chat.Messages.Should().HaveCount(3);

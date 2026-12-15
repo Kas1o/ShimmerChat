@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SharperLLM.Util;
 using ShimmerChatLib;
+using ShimmerChatLib.Compaction;
 using ShimmerChatLib.Generation;
 
 namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
@@ -127,15 +128,19 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                     segmentMessage.Images = images;
                 }
 
+                var fragmentMetadata = new Dictionary<string, object>
+                {
+                    ["timestamp"] = msg.timestamp,
+                    ["sender"] = msg.sender
+                };
+                // 后续组合节点（如 Apply Compact）只依赖这些标记，不必再读一次 Chat 历史
+                MessageSegmentMetadata.Attach(fragmentMetadata, msg);
+
                 fragments.Add(new ContextSegment
                 {
                     Message = segmentMessage,
                     From = from,
-                    Metadata = new Dictionary<string, object>
-                    {
-                        ["timestamp"] = msg.timestamp,
-                        ["sender"] = msg.sender
-                    }
+                    Metadata = fragmentMetadata
                 });
 
                 if (danglingByMessage.TryGetValue(msg, out var dangling))
@@ -174,6 +179,14 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                 if (string.IsNullOrEmpty(call.Call.id))
                     continue;
 
+                var metadata = new Dictionary<string, object>
+                {
+                    ["tool_call_placeholder"] = true,
+                    ["sender"] = ShimmerChatLib.Sender.ToolResult
+                };
+                // 占位结果属于产生它的 assistant 消息：前缀被压缩时占位也要一起消失
+                MessageSegmentMetadata.Attach(metadata, call.Assistant);
+
                 fragments.Add(new ContextSegment
                 {
                     Message = new ChatMessage
@@ -189,11 +202,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                         }.ToString(Formatting.None)
                     },
                     From = PromptBuilder.From.tool_result,
-                    Metadata = new Dictionary<string, object>
-                    {
-                        ["tool_call_placeholder"] = true,
-                        ["sender"] = ShimmerChatLib.Sender.ToolResult
-                    }
+                    Metadata = metadata
                 });
 
                 injected++;
