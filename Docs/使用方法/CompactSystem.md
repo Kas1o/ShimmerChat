@@ -102,6 +102,30 @@ Compact 系统把很长的聊天历史压缩成一段摘要，后续生成只发
 
 ---
 
+## 片段节点（System Prompt 等）会怎样
+
+Compact 只处理对话消息（`Chat.Messages`），不处理前生成片段：
+
+- 由片段节点插入的 System Prompt、记忆、联网搜索等片段不参与哈希，也不会被压缩或删除；
+  每次生成仍会按节点树原样注入。
+- 摘要产生者和消费者都只以 `Chat.Messages` 中锚点之前的消息计算 / 校验哈希，
+  范围完全一致，不会因为前面有 System Prompt 片段而对不上。
+- `应用 compact` 只删除 `附加聊天消息` 生成的、带有来源 `message_id` 且属于被压缩前缀的片段；
+  片段节点生成的片段没有来源标记，会保留在原来的相对位置。
+
+例如 System Prompt 片段放在历史前面、对 `m0 m1` 做 compact 后：
+
+```text
+应用前：[System Prompt] [m0] [m1] [锚点] [m3]
+应用后：[System Prompt] [compact(system)]      [m3]
+```
+
+如果自行编写的节点在 `自动 compact` 之后、`应用 compact` 之前改动了锚点之前的
+`Chat.Messages`（增删、编辑或重排），默认的哈希校验会发现并报
+`COMPACT_HASH_MISMATCH`；关闭校验才会继续使用旧摘要，此时需要自行确保摘要仍然正确。
+
+---
+
 ## 摘要消费者：应用 compact
 
 `应用 compact` 读取 `附加聊天消息` 转发过来的消息 Metadata，做三件事：

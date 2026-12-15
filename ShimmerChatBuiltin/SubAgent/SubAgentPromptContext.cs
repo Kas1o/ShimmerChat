@@ -74,6 +74,9 @@ namespace ShimmerChatBuiltin.SubAgent
                 CustomProperties = original.CustomProperties != null
                     ? new Dictionary<string, object>(original.CustomProperties)
                     : null,
+                GenerationMetadata = original.GenerationMetadata != null
+                    ? new Dictionary<string, object>(original.GenerationMetadata, StringComparer.Ordinal)
+                    : null,
                 // 服务端私有回传数据（如 Gemini 的 thoughtSignature）必须跟随消息走：
                 // 少一份拷贝，子代理多轮工具调用就会丢签名，只能由客户端垫 dummy 值降级。
                 ProviderData = original.ProviderData != null

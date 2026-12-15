@@ -1,6 +1,7 @@
 using SharperLLM.API;
 using SharperLLM.FunctionCalling;
 using SharperLLM.Util;
+using Newtonsoft.Json.Linq;
 
 namespace ShimmerChatLib.Generation;
 
@@ -63,6 +64,12 @@ public class ToolCallLoop
             foreach (var pair in chunk.Body.ProviderData)
                 acc.Body.ProviderData[pair.Key] = pair.Value;
         }
+        if (chunk.Body.GenerationMetadata != null)
+        {
+            acc.Body.GenerationMetadata ??= new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var pair in chunk.Body.GenerationMetadata)
+                acc.Body.GenerationMetadata[pair.Key] = CloneMetadataValue(pair.Value);
+        }
 
         if (chunk.Body.toolCalls != null)
         {
@@ -83,4 +90,12 @@ public class ToolCallLoop
             }
         }
     }
+
+    private static object CloneMetadataValue(object? value)
+        => value switch
+        {
+            JToken token => token.DeepClone(),
+            null => JValue.CreateNull(),
+            _ => value
+        };
 }

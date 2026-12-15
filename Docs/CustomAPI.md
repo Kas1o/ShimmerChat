@@ -60,7 +60,11 @@ namespace SharperLLM.API
 **关键类型**：
 
 - **`PromptBuilder`（输入）**：`System`、`Messages`（`(ChatMessage, From)[]`）、`AvailableTools`
-- **`ResponseEx`（输出）**：`Body`（`ChatMessage { Content, thinking, toolCalls, CustomProperties }`）、`FinishReason`（`Stop / Length / ContentFilter / FunctionCall / None`）
+- **`ResponseEx`（输出）**：`Body`（`ChatMessage { Content, thinking, toolCalls, CustomProperties, GenerationMetadata }`）、`FinishReason`（`Stop / Length / ContentFilter / FunctionCall / None`）
+
+`ChatMessage.GenerationMetadata` 是可选的生成元数据字典（`Dictionary<string, object>?`），用于保留 provider 响应中未被映射到消息正文、推理内容、工具调用或结束原因的字段。键为响应中的原始字段名，值为对应 JSON 值；只记录服务端实际返回的字段，未返回的字段不添加。它只用于记录与排查，不参与请求回传，也不进入 compact 哈希。
+
+内置 `OpenAIChatCompletionClient` 会把响应中除第一项 choice 的 `content`、`reasoning_content`、`tool_calls`、`finish_reason`（流式为 `delta` 中对应字段）之外的返回字段写入该字典，例如 `id`、`object`、`created`、`model`、`usage`、`service_tier`、`system_fingerprint`、`metadata`、`moderation` 以及 choice 的 `logprobs`、message/delta 的其他字段。流式响应会跨 chunk 合并这些元数据。
 
 > 流式输出时，中间 chunk 用 `FinishReason.None`，最后一个 chunk 用 `FinishReason.Stop`（或 `FunctionCall`）。
 

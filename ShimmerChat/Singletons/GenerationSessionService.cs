@@ -396,6 +396,7 @@ public class GenerationSessionService
                 genMsg.CurrentVersion.Content = "";
                 genMsg.CurrentVersion.thinking = null;
                 genMsg.CurrentVersion.toolCalls = null;
+                genMsg.CurrentVersion.GenerationMetadata = null;
             }
             genMsg.GenerationState = MessageGenerationState.Generating;
             chat.SaveMessage(_messageStore, genMsg);
@@ -449,6 +450,11 @@ public class GenerationSessionService
                 genMsg.message.toolCalls = accumulated.Body.toolCalls;
         }
 
+        if (genMsg.CurrentVersion != null)
+            genMsg.CurrentVersion.GenerationMetadata = accumulated.Body.GenerationMetadata;
+        else if (genMsg.message != null)
+            genMsg.message.GenerationMetadata = accumulated.Body.GenerationMetadata;
+
         session.NotifyScrollRequested();
         session.NotifyStateChanged();
     }
@@ -480,6 +486,9 @@ public class GenerationSessionService
             if (genMsg.CurrentVersion != null)
                 genMsg.CurrentVersion.Content = accumulated.Body.Content;
         }
+
+        if (genMsg.CurrentVersion != null)
+            genMsg.CurrentVersion.GenerationMetadata = accumulated.Body.GenerationMetadata;
 
         genMsg.GenerationState = MessageGenerationState.Completed;
         if (continuationMessage != null)
