@@ -15,23 +15,28 @@
 	样式由 ChatViewShell 内联输出，因此这里不附带 .razor.css。
 *@
 
-<div class="chat-msg @MsgClass">
+<div class="@BubbleClass"
+	aria-busy="@(IsMessageActive ? "true" : null)">
 	@if (ShowSender || ShowActions)
 	{
 		<div class="chat-msg-head @(ShowSender ? null : "chat-msg-head-right")">
 			@if (ShowSender)
 			{
 				<span class="chat-msg-sender">
-					@sender
+					<span class="chat-msg-sender-name">@sender</span>
 					@if (message.HasMultipleVersions)
 					{
 						<span class="chat-msg-ver">@(message.CurrentVersionIndex + 1)/@message.Versions.Count</span>
-						<button class="chat-msg-ver-btn" @onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">◂</button>
-						<button class="chat-msg-ver-btn" @onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">▸</button>
-					}
-					@if (message.IsStreaming)
-					{
-						<span class="chat-msg-streaming">@Loc["msg.streaming"]</span>
+						<button type="button" class="chat-msg-act chat-msg-ver-btn"
+							data-tip="@Loc["chatview.action.prev_version"]" aria-label="@Loc["chatview.action.prev_version"]"
+							@onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">
+							<i class="bi bi-chevron-left" aria-hidden="true"></i>
+						</button>
+						<button type="button" class="chat-msg-act chat-msg-ver-btn"
+							data-tip="@Loc["chatview.action.next_version"]" aria-label="@Loc["chatview.action.next_version"]"
+							@onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">
+							<i class="bi bi-chevron-right" aria-hidden="true"></i>
+						</button>
 					}
 				</span>
 			}
@@ -41,23 +46,51 @@
 					@if (!ShowSender && message.HasMultipleVersions)
 					{
 						<span class="chat-msg-ver">@(message.CurrentVersionIndex + 1)/@message.Versions.Count</span>
-						<button class="chat-msg-ver-btn" @onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">◂</button>
-						<button class="chat-msg-ver-btn" @onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">▸</button>
+						<button type="button" class="chat-msg-act chat-msg-ver-btn"
+							data-tip="@Loc["chatview.action.prev_version"]" aria-label="@Loc["chatview.action.prev_version"]"
+							@onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">
+							<i class="bi bi-chevron-left" aria-hidden="true"></i>
+						</button>
+						<button type="button" class="chat-msg-act chat-msg-ver-btn"
+							data-tip="@Loc["chatview.action.next_version"]" aria-label="@Loc["chatview.action.next_version"]"
+							@onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">
+							<i class="bi bi-chevron-right" aria-hidden="true"></i>
+						</button>
 					}
 					@if ((ShowSender || ShowRegenerate) && message.sender == ShimmerChatLib.Sender.AI && !message.IsStreaming)
 					{
-						<button class="chat-msg-act" @onclick="RegenerateFromThisMessage">@Loc["BUTTON_REGENERATE"]</button>
+						<button type="button" class="chat-msg-act"
+							data-tip="@Loc["BUTTON_REGENERATE"]" aria-label="@Loc["BUTTON_REGENERATE"]"
+							@onclick="RegenerateFromThisMessage">
+							<i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+						</button>
 						if (IsContinuationEnabled())
 						{
-							<button class="chat-msg-act" @onclick="ContinueFromThisMessage">@Loc["BUTTON_CONTINUE"]</button>
+							<button type="button" class="chat-msg-act"
+								data-tip="@Loc["BUTTON_CONTINUE"]" aria-label="@Loc["BUTTON_CONTINUE"]"
+								@onclick="ContinueFromThisMessage">
+								<i class="bi bi-skip-forward" aria-hidden="true"></i>
+							</button>
 						}
 					}
-					<button class="chat-msg-act" @onclick="CopyContentToClipboard">@Loc["BUTTON_COPY"]</button>
+					<button type="button" class="chat-msg-act"
+						data-tip="@Loc["BUTTON_COPY"]" aria-label="@Loc["BUTTON_COPY"]"
+						@onclick="CopyContentToClipboard">
+						<i class="bi bi-copy" aria-hidden="true"></i>
+					</button>
 					@if (!message.IsStreaming)
 					{
-						<button class="chat-msg-act" @onclick="EnterEditMode">@Loc["BUTTON_EDIT"]</button>
+						<button type="button" class="chat-msg-act"
+							data-tip="@Loc["BUTTON_EDIT"]" aria-label="@Loc["BUTTON_EDIT"]"
+							@onclick="EnterEditMode">
+							<i class="bi bi-pencil" aria-hidden="true"></i>
+						</button>
 					}
-					<button class="chat-msg-act chat-msg-act-del" @onclick="OnDeleteClick" title="@Loc["BUTTON_DELETE_FROM_TIP"]">@Loc["BUTTON_DELETE"]</button>
+					<button type="button" class="chat-msg-act chat-msg-act-del"
+						data-tip="@Loc["chatview.action.delete_tip"]" aria-label="@Loc["BUTTON_DELETE"]"
+						@onclick="OnDeleteClick">
+						<i class="bi bi-trash" aria-hidden="true"></i>
+					</button>
 				</span>
 			}
 		</div>
@@ -66,8 +99,11 @@
 	@if (isEditMode)
 	{
 		<div class="chat-msg-edit">
-			<label>@Loc["msg.label_thinking"]</label>
-			<textarea @bind="editThinking" rows="3" class="su-input su-mb-2"></textarea>
+			@if (message.sender != ShimmerChatLib.Sender.System)
+			{
+				<label>@Loc["msg.label_thinking"]</label>
+				<textarea @bind="editThinking" rows="3" class="su-input su-mb-2"></textarea>
+			}
 			<label>@Loc["msg.label_content"]</label>
 			<textarea @bind="editContent" rows="4" class="su-input su-mb-2"></textarea>
 			<button class="su-btn su-btn-success su-btn-sm" @onclick="SaveEdit">@Loc["BUTTON_SAVE"]</button>
@@ -78,9 +114,15 @@
 	{
 		@if (!string.IsNullOrEmpty(CurrentMessageContent?.thinking))
 		{
-			<details class="chat-msg-thinking" open="@(!_thinkingCollapsed)">
-				<summary>@Loc["msg.thinking"]</summary>
-				<div class="chat-msg-thinking-body">@DisplayThinking</div>
+			<details class="@ThinkingClass" open="@(!_thinkingCollapsed)">
+				<summary>
+					<span>@Loc[ThinkingActive ? "msg.thinking" : "msg.thinking_done"]</span>
+					@if (ThinkingActive)
+					{
+						<span class="chat-stream-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+					}
+				</summary>
+				<div class="@ThinkingBodyClass">@DisplayThinking</div>
 			</details>
 		}
 
@@ -112,12 +154,8 @@
 		}
 		else
 		{
-			<div class="chat-msg-body">
+			<div class="@BodyClass">
 				@DisplayContent
-				@if (message.IsStreaming)
-				{
-					<span class="chat-msg-cursor">▌</span>
-				}
 			</div>
 		}
 	}
@@ -147,7 +185,7 @@
 
 	/// <summary>
 	/// 紧凑模式（<see cref="ShowSender"/> = false）下是否仍然显示重新生成 / 续写。
-	/// 由聚合界面在回合的收尾步骤上开启，否则合并气泡里将无法重新生成回答。
+	/// 默认关闭：聚合界面把整块级的重新生成 / 续写放在回合头部，分段内不再重复提供。
 	/// </summary>
 	[Parameter]
 	public bool ShowRegenerate { get; set; }
@@ -214,6 +252,7 @@
 	{
 		ShimmerChatLib.Sender.User => "chat-msg-user",
 		ShimmerChatLib.Sender.ToolResult => "chat-msg-tool",
+		ShimmerChatLib.Sender.System => "chat-msg-system",
 		_ => "chat-msg-ai"
 	};
 
@@ -222,8 +261,22 @@
 		ShimmerChatLib.Sender.User => CachedUserName ?? Loc["msg.default_user"],
 		ShimmerChatLib.Sender.AI => Context.Agent.Name,
 		ShimmerChatLib.Sender.ToolResult => Loc["ToolResult"],
+		ShimmerChatLib.Sender.System => Loc["msg.system"],
 		var other => other
 	};
+
+	/// <summary>消息处于可流式更新的生成阶段（后处理阶段内容已定型，不再播放目标动画）。</summary>
+	private bool IsMessageActive => message.GenerationState is MessageGenerationState.Generating
+		or MessageGenerationState.Regenerating;
+
+	private bool IsPendingActive => IsMessageActive && message.GenerationTarget == MessageGenerationTarget.None;
+	private bool ThinkingActive => IsMessageActive && message.GenerationTarget == MessageGenerationTarget.Thinking;
+	private bool ContentActive => IsMessageActive && message.GenerationTarget == MessageGenerationTarget.Content;
+
+	private string BubbleClass => IsPendingActive ? $"chat-msg {MsgClass} chat-msg-pending" : $"chat-msg {MsgClass}";
+	private string ThinkingClass => ThinkingActive ? "chat-msg-thinking is-streaming" : "chat-msg-thinking";
+	private string ThinkingBodyClass => ThinkingActive ? "chat-msg-thinking-body chat-stream-target" : "chat-msg-thinking-body";
+	private string BodyClass => ContentActive ? "chat-msg-body chat-stream-target" : "chat-msg-body";
 
 	private string? CachedUserName
 	{

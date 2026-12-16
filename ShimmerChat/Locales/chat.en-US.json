@@ -38,6 +38,8 @@
   "msg.streaming": "streaming…",
   "msg.label_thinking": "Thinking:",
   "msg.label_content": "Content:",
-  "msg.thinking": "Thinking…",
+  "msg.thinking": "Thinking",
+  "msg.thinking_done": "Thinking process",
+  "msg.system": "System",
   "msg.default_user": "User"
 }

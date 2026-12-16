@@ -1,24 +1,55 @@
 @using ShimmerChatLib.ChatView
 @using ShimmerChatBuiltin.ChatView.Common
 @inject ILocService Loc
+@inject IJSRuntime JS
+@inject IKVDataService KVData
+@inject IPopupService PopupService
 
 @*
 	聚合回合气泡：连续的 AI / 工具结果消息合并显示在同一个气泡里，
-	气泡头只出现一次（Agent 名 + 概览），内部按「正文块 / 折叠的工具活动块」渲染。
+	气泡头只出现一次（Agent 名 + 概览 + 整块操作），内部按「正文块 / 折叠的工具活动块」渲染。
+	整块操作作用于整个回合：重新生成从回合的第一条 AI 消息开始，复制导出整块 AI 正文，删除移除整块消息。
 *@
 
 <article class="chat-msg chat-msg-ai chat-turn">
-	<div class="chat-msg-head">
+	<div class="chat-msg-head chat-turn-head">
 		<span class="chat-msg-sender">
-			@Context.Agent.Name
+			<span class="chat-msg-sender-name">@Context.Agent.Name</span>
 			@if (ShowMeta)
 			{
 				<span class="chat-turn-badge">@Loc.Format("chatview.agg.turn_meta", AssistantCount, ToolCount)</span>
 			}
-			@if (IsStreaming)
+		</span>
+		<span class="chat-msg-actions chat-turn-actions">
+			@if (CanRegenerate && FirstAssistant is not null)
 			{
-				<span class="chat-msg-streaming">@Loc["msg.streaming"]</span>
+				<button type="button" class="chat-msg-act"
+					data-tip="@Loc["chatview.agg.regenerate"]" aria-label="@Loc["chatview.agg.regenerate"]"
+					@onclick="RegenerateTurnAsync">
+					<i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+				</button>
+				@if (IsContinuationEnabled() && LastAssistant is not null)
+				{
+					<button type="button" class="chat-msg-act"
+						data-tip="@Loc["BUTTON_CONTINUE"]" aria-label="@Loc["BUTTON_CONTINUE"]"
+						@onclick="ContinueTurnAsync">
+						<i class="bi bi-skip-forward" aria-hidden="true"></i>
+					</button>
+				}
 			}
+			@if (TurnCopyText is not null)
+			{
+				<button type="button" class="chat-msg-act"
+					data-tip="@Loc["chatview.agg.copy_turn"]" aria-label="@Loc["chatview.agg.copy_turn"]"
+					@onclick="CopyTurnAsync">
+					<i class="bi bi-clipboard" aria-hidden="true"></i>
+				</button>
+			}
+			<button type="button" class="chat-msg-act chat-msg-act-del"
+				data-tip="@Loc["chatview.agg.delete_turn"]" aria-label="@Loc["chatview.agg.delete_turn"]"
+				@onclick="DeleteTurnAsync">
+				<i class="bi bi-trash" aria-hidden="true"></i>
+			</button>
 		</span>
 	</div>
 
@@ -37,8 +68,7 @@
 					message="text.Assistant"
 					ShowSender="false"
 					ShowActions="true"
-					ShowToolCalls="false"
-					ShowRegenerate="@IsLastTextBlock(i)" />
+					ShowToolCalls="false" />
 			}
 		}
 	</div>
@@ -63,14 +93,75 @@
 
 	private bool IsStreaming => Unit.Messages.Any(m => m.IsStreaming);
 
-	/// <summary>重新生成 / 续写只在回合的最后一个正文块（即回答）上提供。</summary>
-	private bool IsLastTextBlock(int index)
+	private bool CanRegenerate => !IsActive && !IsStreaming;
+
+	private Message? FirstAssistant => Unit.Messages.FirstOrDefault(m => m.sender == Sender.AI);
+
+	private Message? LastAssistant => Unit.Messages.LastOrDefault(m => m.sender == Sender.AI);
+
+	/// <summary>整块复制文本：按块顺序拼接所有 AI 正文（不混入工具结果 JSON）。</summary>
+	private string? TurnCopyText
 	{
-		for (int i = Unit.Blocks.Count - 1; i >= 0; i--)
+		get
 		{
-			if (Unit.Blocks[i] is ChatTextBlock)
-				return i == index;
+			var parts = Unit.Blocks
+				.OfType<ChatTextBlock>()
+				.Select(b => b.Assistant.CurrentVersion?.Content)
+				.Where(content => !string.IsNullOrWhiteSpace(content))
+				.ToArray();
+			return parts.Length == 0 ? null : string.Join("\n\n", parts);
 		}
-		return false;
+	}
+
+	private bool? _continuationEnabledSetting;
+
+	private bool IsContinuationEnabled()
+	{
+		_continuationEnabledSetting ??= ReadBoolSetting("MiscSettings", "enableContinue", false);
+		return _continuationEnabledSetting.Value;
+	}
+
+	private bool ReadBoolSetting(string spaceId, string key, bool defaultValue)
+	{
+		var value = KVData.Read(spaceId, key);
+		if (string.IsNullOrEmpty(value)) return defaultValue;
+		return bool.TryParse(value, out var parsed) ? parsed : defaultValue;
+	}
+
+	private async Task RegenerateTurnAsync()
+	{
+		if (FirstAssistant is { } assistant)
+			await Context.RegenerateFromAsync(assistant);
+	}
+
+	private async Task ContinueTurnAsync()
+	{
+		if (LastAssistant is { } assistant)
+			await Context.ContinueFromAsync(assistant);
+	}
+
+	private async Task CopyTurnAsync()
+	{
+		if (TurnCopyText is { } text)
+			await JS.InvokeVoidAsync("copyTextToClipboard", text);
+	}
+
+	private async Task DeleteTurnAsync()
+	{
+		var confirmed = await PopupService.ShowAsync(
+			Loc.Format("chatview.agg.delete_turn_confirm", Unit.Messages.Count),
+			Loc["chatview.agg.delete_turn_title"],
+			showCancel: true);
+		if (!confirmed) return;
+
+		if (Context.DeleteMessagesAsync is { } deleteMany)
+		{
+			await deleteMany(Unit.Messages);
+			return;
+		}
+
+		// 兼容未实现整块删除能力的宿主：倒序逐条删除，语义与整块删除一致。
+		for (int i = Unit.Messages.Count - 1; i >= 0; i--)
+			await Context.DeleteMessageAsync(Unit.Messages[i]);
 	}
 }

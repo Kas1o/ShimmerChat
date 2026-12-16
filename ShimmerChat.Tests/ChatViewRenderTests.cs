@@ -199,8 +199,12 @@ public class ChatViewRenderTests
         html.Should().Contain("final answer");
         html.Should().Contain("file body");
 
-        // 回合的收尾步骤必须仍可重新生成（合并气泡不能吞掉这个操作）
-        CountOccurrences(html, "BUTTON_REGENERATE").Should().Be(1);
+        // 回合提供整块级操作（合并气泡不能吞掉重新生成 / 复制 / 删除）
+        CountOccurrences(html, "data-tip=\"chatview.agg.regenerate\"").Should().Be(1);
+        CountOccurrences(html, "data-tip=\"chatview.agg.copy_turn\"").Should().Be(1);
+        CountOccurrences(html, "data-tip=\"chatview.agg.delete_turn\"").Should().Be(1);
+        // 分段内的紧凑操作条不再重复提供重新生成
+        html.Should().NotContain("BUTTON_REGENERATE");
     }
 
     [Fact]
@@ -344,5 +348,174 @@ public class ChatViewRenderTests
         CountOccurrences(html, "chat-msg chat-msg-user").Should().Be(2);
         CountOccurrences(html, "chat-turn\"").Should().Be(2);
         CountOccurrences(html, "<details class=\"chat-activity\">").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task StandardChatView_RendersSystemMessageWithDedicatedStyle()
+    {
+        var system = new Message
+        {
+            sender = Sender.System,
+            timestamp = DateTime.Now,
+            message = new ChatMessage { Content = "archived by system" }
+        };
+
+        var html = await RenderAsync<StandardChatView>(BuildContext(BuildChat(system)));
+
+        html.Should().Contain("chat-msg chat-msg-system");
+        html.Should().Contain("msg.system");
+        CountOccurrences(html, "chat-msg chat-msg-ai").Should().Be(0);
+        html.Should().NotContain("chat-msg-streaming");
+    }
+
+    [Fact]
+    public async Task StandardChatView_MessageActionsUseIconsWithHoverTooltips()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("answer"))));
+
+        html.Should().Contain("data-tip=\"BUTTON_COPY\"");
+        html.Should().Contain("data-tip=\"BUTTON_EDIT\"");
+        html.Should().Contain("data-tip=\"chatview.action.delete_tip\"");
+        html.Should().Contain("data-tip=\"BUTTON_REGENERATE\"");
+        html.Should().Contain("class=\"bi bi-copy\"");
+        html.Should().Contain("class=\"bi bi-pencil\"");
+        html.Should().Contain("class=\"bi bi-trash\"");
+        html.Should().Contain("class=\"bi bi-arrow-clockwise\"");
+        // 图标按钮不再把动作文字直接铺在控制条里
+        html.Should().NotContain(">BUTTON_COPY<");
+        html.Should().NotContain(">BUTTON_EDIT<");
+        html.Should().NotContain(">BUTTON_DELETE<");
+    }
+
+    [Fact]
+    public async Task ChatViewShell_KeepsMessageMinimumWidthAndHeaderRoom()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("short reply"))));
+
+        // 短消息不再收缩到控制条宽度以下，页头有间隔且发送者名称可省略
+        html.Should().Contain("min-width: min(360px, 100%)");
+        html.Should().Contain("min-width: min(240px, 100%)");
+        html.Should().Contain("gap: var(--su-space-3)");
+        html.Should().Contain("chat-msg-sender-name");
+        html.Should().Contain("flex-shrink: 0");
+    }
+
+    [Fact]
+    public async Task AggregatedChatView_RendersSystemMessageWithDedicatedStyle()
+    {
+        var system = new Message
+        {
+            sender = Sender.System,
+            timestamp = DateTime.Now,
+            message = new ChatMessage { Content = "archived by system" }
+        };
+
+        var html = await RenderAsync<AggregatedChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("answer"), system)));
+
+        html.Should().Contain("chat-msg chat-msg-system");
+        html.Should().Contain("msg.system");
+    }
+
+    private static Message StreamingAssistant(MessageGenerationTarget target, bool includeContent = true)
+    {
+        var message = new Message
+        {
+            sender = Sender.AI,
+            timestamp = DateTime.Now,
+            message = new ChatMessage
+            {
+                Content = includeContent ? "streaming content" : "",
+                thinking = "streaming thinking",
+                toolCalls = [new ToolCall { id = "c1", name = "read_file", arguments = "{\"path\":\"a\"}" }]
+            }
+        };
+        message.GenerationState = MessageGenerationState.Generating;
+        message.GenerationTarget = target;
+        return message;
+    }
+
+    [Theory]
+    [InlineData(MessageGenerationTarget.Thinking)]
+    [InlineData(MessageGenerationTarget.Content)]
+    [InlineData(MessageGenerationTarget.ToolCall)]
+    public async Task StandardChatView_StreamingAnimationFollowsTheActiveTarget(MessageGenerationTarget target)
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), StreamingAssistant(target))));
+
+        // 旧的独立光标 / 文字标签不再出现
+        html.Should().NotContain("chat-msg-cursor");
+        html.Should().NotContain("chat-msg-streaming");
+        html.Should().NotContain("msg.streaming");
+        html.Should().Contain("aria-busy=\"true\"");
+
+        // 动画只落在当前生成目标上
+        CountOccurrences(html, "chat-stream-target\"").Should().Be(1);
+        switch (target)
+        {
+            case MessageGenerationTarget.Thinking:
+                html.Should().Contain("chat-msg-thinking is-streaming");
+                html.Should().Contain("chat-msg-thinking-body chat-stream-target");
+                html.Should().Contain("class=\"chat-stream-wave\"");
+                break;
+            case MessageGenerationTarget.Content:
+                html.Should().Contain("chat-msg-body chat-stream-target");
+                html.Should().Contain("msg.thinking_done");
+                html.Should().NotContain("class=\"chat-stream-wave\"");
+                break;
+            case MessageGenerationTarget.ToolCall:
+                html.Should().Contain("toolcalls chat-stream-target");
+                html.Should().Contain("tc-item is-streaming");
+                break;
+        }
+    }
+
+    [Fact]
+    public async Task StandardChatView_FirstDeltaNotYetArrived_UsesPendingAnimationOnly()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), StreamingAssistant(MessageGenerationTarget.None, includeContent: false))));
+
+        html.Should().Contain("chat-msg-pending\"");
+        html.Should().Contain("aria-busy=\"true\"");
+        html.Should().NotContain("chat-stream-target\"");
+        html.Should().NotContain("chat-msg-cursor");
+    }
+
+    [Fact]
+    public async Task StandardChatView_PostProcessingDoesNotShowTargetAnimation()
+    {
+        var message = StreamingAssistant(MessageGenerationTarget.Content);
+        message.GenerationState = MessageGenerationState.PostProcessing;
+
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), message)));
+
+        // 进入后处理会清空目标，正文已定型，不再播放目标动画
+        message.GenerationTarget.Should().Be(MessageGenerationTarget.None);
+        html.Should().NotContain("chat-msg-pending\"");
+        html.Should().NotContain("chat-stream-target\"");
+        html.Should().NotContain("chat-msg-cursor");
+    }
+
+    [Fact]
+    public async Task AggregatedChatView_StreamingToolCallAnimatesActivityInsteadOfLegacyIndicator()
+    {
+        var message = StreamingAssistant(MessageGenerationTarget.ToolCall, includeContent: false);
+        var html = await RenderAsync<AggregatedChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), message), isGenerating: true));
+
+        html.Should().NotContain("chat-msg-cursor");
+        html.Should().NotContain("chat-msg-streaming");
+        html.Should().NotContain("msg.streaming");
+        html.Should().Contain("chat-activity is-streaming");
+        html.Should().Contain("class=\"chat-stream-wave\"");
+        html.Should().Contain("toolcalls chat-stream-target");
+
+        // 回合仍在生成时，整块的重新生成应保持隐藏（避免中途触发）
+        html.Should().NotContain("chatview.agg.regenerate");
     }
 }

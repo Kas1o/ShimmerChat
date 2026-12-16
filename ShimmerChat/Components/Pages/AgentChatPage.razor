@@ -140,6 +140,7 @@
 		SendWithImagesAsync = SendUserMessageAsync,
 		StopGenerationAsync = StopGenerationAsync,
 		DeleteMessageAsync = DeleteMessage,
+		DeleteMessagesAsync = DeleteMessages,
 		DeleteMessagesFromAsync = DeleteMessagesFrom,
 		RegenerateFromAsync = RegenerateFromMessage,
 		ContinueFromAsync = ContinueFromMessage,
@@ -272,6 +273,22 @@
 			await sessionService.StopGeneration(ChatGuid);
 		}
 		chat?.DeleteMessage(messageStore, message);
+		GetDirty();
+		await Refresh();
+	}
+	async Task DeleteMessages(IReadOnlyList<Message> messages)
+	{
+		if (chat == null || messages.Count == 0) return;
+
+		if (messages.Any(m => m.IsGenerating))
+			await sessionService.StopGeneration(ChatGuid);
+
+		// 倒序逐条删除，避免删前面的消息导致后续索引重编号后漏删
+		foreach (var message in messages.Reverse())
+		{
+			if (chat.Messages.Contains(message))
+				chat.DeleteMessage(messageStore, message);
+		}
 		GetDirty();
 		await Refresh();
 	}

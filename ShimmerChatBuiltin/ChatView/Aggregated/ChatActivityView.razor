@@ -13,9 +13,13 @@
 	用户手动开合后以用户的选择为准，重渲染不得改回去。
 *@
 
-<details class="chat-activity" open="@_open">
+<details class="@ActivityClass" open="@_open">
 	<summary class="chat-activity-summary" @onclick="Toggle" @onclick:preventDefault>
 		<span class="chat-activity-title">🔧 @Loc["chatview.agg.tool_activity"]</span>
+		@if (IsToolStreaming)
+		{
+			<span class="chat-stream-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+		}
 		<span class="chat-activity-meta">@Loc.Format("chatview.agg.tool_activity_meta", Block.Interactions.Count, Block.ToolCount)</span>
 	</summary>
 	<div class="chat-activity-body">
@@ -39,6 +43,14 @@
 
 	private bool _open;
 	private bool _userToggled;
+
+	/// <summary>活动块内的某条工具调用正在流式生成。</summary>
+	private bool IsToolStreaming => Block.Interactions.Any(i =>
+		i.Assistant is { } assistant
+		&& assistant.GenerationState is MessageGenerationState.Generating or MessageGenerationState.Regenerating
+		&& assistant.GenerationTarget == MessageGenerationTarget.ToolCall);
+
+	private string ActivityClass => IsToolStreaming ? "chat-activity is-streaming" : "chat-activity";
 
 	protected override void OnParametersSet()
 	{

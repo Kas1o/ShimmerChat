@@ -425,6 +425,11 @@ public class GenerationSessionService
 
         session.GeneratingMessageId = genMsg.Id;
 
+        // 记录增量到达前的状态：据此判断本次增量实际更新了哪个生成目标（thinking / 正文 / 工具调用）。
+        var previousContent = genMsg.CurrentVersion?.Content ?? string.Empty;
+        var previousThinking = genMsg.CurrentVersion?.thinking;
+        var previousToolCalls = genMsg.CurrentVersion?.toolCalls;
+
         // 更新消息内容（流式增量）
         if (!string.IsNullOrEmpty(accumulated.Body.Content))
         {
@@ -445,9 +450,11 @@ public class GenerationSessionService
         if (accumulated.Body.toolCalls != null)
         {
             if (genMsg.CurrentVersion != null)
-                genMsg.CurrentVersion.toolCalls = accumulated.Body.toolCalls;
+                // 复制工具调用快照：流式累积器会原地修改自己的 ToolCall 列表，
+                // 若直接共享引用，下一次增量比较时就无法发现参数变化。
+                genMsg.CurrentVersion.toolCalls = CloneToolCalls(accumulated.Body.toolCalls);
             else if (genMsg.message != null)
-                genMsg.message.toolCalls = accumulated.Body.toolCalls;
+                genMsg.message.toolCalls = CloneToolCalls(accumulated.Body.toolCalls);
         }
 
         if (genMsg.CurrentVersion != null)
@@ -455,9 +462,73 @@ public class GenerationSessionService
         else if (genMsg.message != null)
             genMsg.message.GenerationMetadata = accumulated.Body.GenerationMetadata;
 
+        var target = ResolveGenerationTarget(
+            previousContent, previousThinking, previousToolCalls, accumulated.Body);
+        if (target != MessageGenerationTarget.None)
+            genMsg.GenerationTarget = target;
+
         session.NotifyScrollRequested();
         session.NotifyStateChanged();
     }
+
+    /// <summary>
+    /// 根据本次累积响应相对上一次状态的变化判断当前生成目标。
+    /// 同一个增量里多个区域同时变化时，按「工具调用 &gt; 正文 &gt; 思维链」取最需要展示的目标。
+    /// </summary>
+    private static MessageGenerationTarget ResolveGenerationTarget(
+        string previousContent,
+        string? previousThinking,
+        List<ToolCall>? previousToolCalls,
+        ChatMessage current)
+    {
+        if (!ToolCallsEqual(previousToolCalls, current.toolCalls))
+            return MessageGenerationTarget.ToolCall;
+
+        if (!string.Equals(previousContent, current.Content ?? string.Empty, StringComparison.Ordinal))
+            return MessageGenerationTarget.Content;
+
+        // 部分流式解析器会把「没有思考」表示为空串，与 null 一样不算已出现思考内容。
+        if (!string.Equals(NormalizeText(previousThinking), NormalizeText(current.thinking), StringComparison.Ordinal))
+            return MessageGenerationTarget.Thinking;
+
+        return MessageGenerationTarget.None;
+    }
+
+    private static string? NormalizeText(string? value)
+        => string.IsNullOrEmpty(value) ? null : value;
+
+    private static bool ToolCallsEqual(List<ToolCall>? left, List<ToolCall>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        // 流式响应即使没有工具调用也可能携带空列表，与 null 一样表示「没有调用」。
+        if (left is not { Count: > 0 } && right is not { Count: > 0 }) return true;
+        if (left == null || right == null) return false;
+        if (left.Count != right.Count) return false;
+
+        for (int i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (a.index != b.index
+                || !string.Equals(a.id, b.id, StringComparison.Ordinal)
+                || !string.Equals(a.name, b.name, StringComparison.Ordinal)
+                || !string.Equals(a.arguments, b.arguments, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static List<ToolCall>? CloneToolCalls(List<ToolCall>? calls)
+        => calls?.Select(call => new ToolCall
+        {
+            name = call.name,
+            id = call.id,
+            arguments = call.arguments,
+            index = call.index
+        }).ToList();
 
     private void HandleAssistantComplete(GenerationSession session, Chat chat, ResponseEx accumulated,
         string? originalContent, Message? continuationMessage)

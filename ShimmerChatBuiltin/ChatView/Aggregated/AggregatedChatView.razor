@@ -11,29 +11,66 @@
 
 <style>
 	/* ── 聚合回合 ──────────────────────────────────── */
-	.chatview-aggregated .chat-turn { max-width: 92%; }
+	.chatview-aggregated .chat-turn {
+		width: 100%; max-width: 100%;
+		align-self: stretch;
+	}
+	.chat-turn-head { gap: var(--su-space-2); }
+	.chat-turn-head .chat-msg-sender { min-width: 0; }
 	.chat-turn-badge {
 		font-size: var(--su-font-xs); font-weight: 500;
 		color: var(--su-text-2);
 		background: var(--su-surface-3);
 		border-radius: 8px; padding: 0 6px;
 	}
-	.chat-turn-body { display: flex; flex-direction: column; }
+	.chat-turn-actions {
+		margin-left: auto;
+		flex-wrap: wrap; justify-content: flex-end; gap: 2px;
+	}
+	.chat-turn-body {
+		display: flex; flex-direction: column; align-items: stretch;
+		width: 100%; min-width: 0;
+	}
+	.chat-turn-body > * { width: 100%; min-width: 0; }
 
-	/* 分段共用外层气泡：去掉各自的卡片外壳，只保留分隔线 */
+	/* 分段共用外层气泡：去掉各自的卡片外壳，固定横向填满回合，只保留分隔线 */
 	.chat-turn .chat-msg {
+		position: relative;
 		background: transparent; border: none; box-shadow: none;
-		padding: 0; margin: 0; max-width: 100%;
+		padding: 0; margin: 0;
+		width: 100%; max-width: 100%; align-self: stretch; min-width: 0;
 		animation: none;
+	}
+	/* 分段操作条默认收起在分段右上角，悬停 / 聚焦时才显示，避免打断块内容的阅读顺序 */
+	.chat-turn .chat-msg > .chat-msg-head-right {
+		position: absolute; top: 0; right: 0; z-index: 2;
+		margin: 0; padding: 0;
+		opacity: 0; pointer-events: none;
+		transition: opacity var(--su-transition);
+	}
+	.chat-turn .chat-msg > .chat-msg-head-right .chat-msg-actions {
+		background: color-mix(in srgb, var(--su-surface-3) 94%, transparent);
+	}
+	.chat-turn .chat-msg:hover > .chat-msg-head-right,
+	.chat-turn .chat-msg:focus-within > .chat-msg-head-right {
+		opacity: 1; pointer-events: auto;
+	}
+	/* 触屏没有悬停态：分段操作条回到正常流中常显，避免操作不可达 */
+	@@media (hover: none) {
+		.chat-turn .chat-msg > .chat-msg-head-right {
+			position: static;
+			opacity: 1; pointer-events: auto;
+			margin-bottom: var(--su-space-2);
+		}
 	}
 	.chat-turn .chat-msg + .chat-msg,
 	.chat-turn .chat-msg + .chat-activity,
-	.chat-turn .chat-activity + .chat-msg {
+	.chat-turn .chat-activity + .chat-msg,
+	.chat-turn .chat-activity + .chat-activity {
 		margin-top: var(--su-space-3); padding-top: var(--su-space-3);
 		border-top: var(--su-border-size) dashed var(--su-border-1);
 	}
 	.chat-turn .chat-msg-foot { opacity: 0.5; }
-	.chat-turn .chat-msg-head-right { margin-bottom: var(--su-space-1); }
 	.chat-turn .chat-msg-tool {
 		border-left: 2px solid var(--su-warning);
 		padding-left: var(--su-space-3);
@@ -48,19 +85,23 @@
 
 	/* ── 折叠的工具调用活动 ────────────────────────── */
 	.chat-activity {
-		border: var(--su-border-size) solid var(--su-border-0);
-		border-radius: var(--su-radius-md);
-		background: var(--su-surface-3);
-		overflow: hidden;
+		width: 100%;
+	}
+	.chat-activity.is-streaming .chat-activity-summary {
+		border-color: color-mix(in srgb, var(--su-accent) 45%, var(--su-border-0));
 	}
 	.chat-activity-summary {
 		display: flex; align-items: center; gap: var(--su-space-2);
-		padding: var(--su-space-2) var(--su-space-3);
+		padding: 3px 12px;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-full);
+		background: var(--su-surface-3);
+		box-shadow: var(--su-shadow-sm);
 		cursor: pointer; user-select: none;
-		font-size: var(--su-font-sm); color: var(--su-text-1);
-		transition: background var(--su-transition);
+		font-size: var(--su-font-sm); line-height: 1.5; color: var(--su-text-1);
+		transition: background var(--su-transition), color var(--su-transition);
 	}
-	.chat-activity-summary:hover { background: var(--su-border-1); }
+	.chat-activity-summary:hover { background: var(--su-surface-2); color: var(--su-text-0); }
 	.chat-activity-summary::-webkit-details-marker { display: none; }
 	.chat-activity-title { font-weight: 500; }
 	.chat-activity-meta {
@@ -70,13 +111,20 @@
 	.chat-activity-body {
 		display: flex; flex-direction: column;
 		padding: var(--su-space-3);
+		margin-top: var(--su-space-2);
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-lg);
 		background: var(--su-surface-1);
-		border-top: var(--su-border-size) solid var(--su-border-0);
+		width: 100%; min-width: 0;
+	}
+	.chat-activity-body > * {
+		width: 100%; max-width: 100%; min-width: 0; align-self: stretch;
 	}
 	.chat-turn .chat-activity-body .chat-msg + .chat-msg {
 		margin-top: var(--su-space-2); padding-top: var(--su-space-2);
 		border-top: var(--su-border-size) dashed var(--su-border-1);
 	}
+	.chat-activity-body .toolcalls { width: 100%; }
 </style>
 
 <ChatViewShell ViewContext="Context" RootClass="chatview-aggregated">

@@ -3,25 +3,38 @@
 
 @* 消息内联的工具调用列表（折叠展示参数）。 *@
 
-<div class="toolcalls">
-    @foreach (var tc in message?.message?.toolCalls ?? [])
-    {
-        <details class="tc-item" open="@(!_toolCallCollapsed)">
-            <summary class="tc-summary">
-                <span class="tc-badge">@tc.name</span>
-            </summary>
-            @if (!string.IsNullOrEmpty(tc.arguments))
-            {
-                <div class="tc-args">
-                    <ShimmerChatLib.Components.JsonTreeView Token="ParseArgs(tc.arguments)" DefaultExpandLevel="1" />
-                </div>
-            }
-        </details>
-    }
-</div>
+@{
+    var calls = message?.message?.toolCalls;
+}
+@if (calls is { Count: > 0 })
+{
+    var isStreaming = IsStreaming;
+    <div class="@(isStreaming ? "toolcalls chat-stream-target" : "toolcalls")">
+        @for (int i = 0; i < calls.Count; i++)
+        {
+            var tc = calls[i];
+            <details class="@(isStreaming && i == calls.Count - 1 ? "tc-item is-streaming" : "tc-item")" open="@(!_toolCallCollapsed)">
+                <summary class="tc-summary">
+                    <span class="tc-badge">@tc.name</span>
+                </summary>
+                @if (!string.IsNullOrEmpty(tc.arguments))
+                {
+                    <div class="tc-args">
+                        <ShimmerChatLib.Components.JsonTreeView Token="ParseArgs(tc.arguments)" DefaultExpandLevel="1" />
+                    </div>
+                }
+            </details>
+        }
+    </div>
+}
 
 @code {
     [Parameter] public ShimmerChatLib.Message message { get; set; } = null!;
+
+    /// <summary>当前消息正在流式生成工具调用（动画只放在工具调用区域，不跟随正文）。</summary>
+    private bool IsStreaming =>
+        message is { GenerationState: MessageGenerationState.Generating or MessageGenerationState.Regenerating }
+        && message.GenerationTarget == MessageGenerationTarget.ToolCall;
 
     /// <summary>
     /// 折叠设置只在设置页修改；缓存在组件里，避免气泡每次重渲染都读一次 KV 存储。

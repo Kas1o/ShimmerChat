@@ -251,13 +251,14 @@
 	/* ── Message bubble ───────────────────────────── */
 	.chat-msg {
 		margin: var(--su-space-2) 0;
-		max-width: 85%; min-width: 0;
+		max-width: 85%; min-width: min(360px, 100%);
 		animation: msgIn 0.2s ease-out;
 	}
 	@@keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
 	.chat-msg-user {
 		align-self: flex-end;
+		min-width: min(240px, 100%);
 		background: var(--su-accent);
 		color: #fff;
 		border-radius: var(--su-radius-lg) var(--su-radius-sm) var(--su-radius-lg) var(--su-radius-lg);
@@ -265,9 +266,14 @@
 	}
 	.chat-msg-user .chat-msg-head { color: rgba(255,255,255,0.7); font-size: var(--su-font-xs); }
 	.chat-msg-user .chat-msg-body { color: #fff; }
-	.chat-msg-user .chat-msg-act { color: rgba(255,255,255,0.6); }
-	.chat-msg-user .chat-msg-act:hover { color: #fff; background: rgba(255,255,255,0.15); }
-	.chat-msg-user .chat-msg-act-del:hover { color: #fff; background: rgba(255,255,255,0.25); }
+	.chat-msg-user .chat-msg-actions {
+		background: rgba(255,255,255,0.14);
+		border-color: rgba(255,255,255,0.22);
+		box-shadow: none;
+	}
+	.chat-msg-user .chat-msg-act { color: rgba(255,255,255,0.78); }
+	.chat-msg-user .chat-msg-act:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,0.18); }
+	.chat-msg-user .chat-msg-act-del:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,0.26); }
 
 	.chat-msg-ai {
 		align-self: flex-start;
@@ -294,6 +300,37 @@
 	.chat-msg-tool .chat-msg-body { color: var(--su-text-0); }
 	.chat-msg-tool .chat-msg-body pre { background: var(--su-surface-3); font-size: var(--su-font-xs); }
 
+	/* ── System message ────────────────────────────── */
+	.chat-msg-system {
+		align-self: center; max-width: 88%;
+		min-width: min(320px, 100%);
+		background: var(--su-surface-3);
+		border: var(--su-border-size) dashed var(--su-border-0);
+		border-radius: var(--su-radius-md);
+		padding: var(--su-space-2) var(--su-space-4);
+		color: var(--su-text-1);
+		box-shadow: none;
+		font-size: var(--su-font-sm);
+	}
+	.chat-msg-system .chat-msg-head {
+		margin-bottom: var(--su-space-1);
+		font-size: var(--su-font-xs);
+	}
+	.chat-msg-system .chat-msg-sender {
+		display: inline-flex; align-items: center;
+		padding: 0 6px;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-full);
+		background: var(--su-surface-1);
+		color: var(--su-text-2);
+		font-size: var(--su-font-xs); font-weight: 600; letter-spacing: .04em;
+	}
+	.chat-msg-system .chat-msg-body {
+		font-size: var(--su-font-sm); line-height: 1.55;
+		color: var(--su-text-1);
+	}
+	.chat-msg-system .chat-msg-act { font-size: var(--su-font-xs); }
+
 	/* ── Tool result collapsible ───────────────────── */
 	.chat-msg-tool-result { margin: 0; }
 	.chat-msg-tool-summary {
@@ -307,37 +344,84 @@
 	/* ── Message header ────────────────────────────── */
 	.chat-msg-head {
 		display: flex; align-items: center; justify-content: space-between;
+		gap: var(--su-space-3);
 		margin-bottom: var(--su-space-2);
 		font-size: var(--su-font-sm); font-weight: 500;
 		color: var(--su-text-1);
 		user-select: none;
 	}
-	.chat-msg-sender { display: flex; align-items: center; gap: var(--su-space-2); }
+	.chat-msg-sender { display: flex; align-items: center; gap: var(--su-space-2); min-width: 0; }
+	.chat-msg-sender-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	/* 合并气泡内的分段没有发送者行，操作条右对齐 */
 	.chat-msg-head-right { justify-content: flex-end; }
 	.chat-msg-ver {
-		font-size: var(--su-font-xs);
-		background: var(--su-surface-3); color: var(--su-text-2);
-		padding: 0 6px; border-radius: 8px;
+		font-size: var(--su-font-xs); line-height: 1.5;
+		background: var(--su-surface-1); color: var(--su-text-2);
+		padding: 0 5px; border-radius: var(--su-radius-full);
 	}
+	.chat-msg-user .chat-msg-ver { background: rgba(255,255,255,0.18); color: #fff; }
 	.chat-msg-ver-btn {
-		border: none; background: none; cursor: pointer;
-		color: var(--su-text-2); font-size: var(--su-font-xs); padding: 0 2px;
+		width: 20px; height: 20px;
 	}
-	.chat-msg-ver-btn:hover:not(:disabled) { color: var(--su-accent); }
+	.chat-msg-ver-btn i { font-size: 10px; }
 	.chat-msg-ver-btn:disabled { opacity: 0.3; cursor: default; }
-	.chat-msg-streaming { font-size: var(--su-font-xs); color: var(--su-accent); font-style: italic; }
 
 	/* ── Action buttons ────────────────────────────── */
-	.chat-msg-actions { display: flex; gap: 2px; }
+	.chat-msg-actions {
+		display: flex; align-items: center; gap: 0;
+		flex-shrink: 0;
+		padding: 1px 2px;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-full);
+		background: var(--su-surface-3);
+		box-shadow: var(--su-shadow-sm);
+	}
 	.chat-msg-act {
-		border: none; background: none; cursor: pointer;
-		color: var(--su-text-2); font-size: var(--su-font-xs);
-		padding: 2px 6px; border-radius: var(--su-radius-sm);
+		position: relative;
+		display: inline-flex; align-items: center; justify-content: center;
+		width: 22px; height: 22px; padding: 0;
+		border: none; border-radius: var(--su-radius-full);
+		background: transparent; color: var(--su-text-1);
+		font-size: var(--su-font-sm); line-height: 1;
+		cursor: pointer;
 		transition: color var(--su-transition), background var(--su-transition);
 	}
-	.chat-msg-act:hover { color: var(--su-accent); background: var(--su-surface-3); }
-	.chat-msg-act-del:hover { color: var(--su-danger); }
+	.chat-msg-act i { font-size: 12px; line-height: 1; pointer-events: none; }
+	.chat-msg-act:hover:not(:disabled) { color: var(--su-accent); background: var(--su-accent-soft); }
+	.chat-msg-act-del:hover:not(:disabled) { color: var(--su-danger); background: var(--su-danger-soft); }
+	.chat-msg-act:disabled { opacity: 0.35; cursor: default; }
+	/* 悬停 / 聚焦时在按钮下方弹出文字说明，平时只占一个图标位 */
+	.chat-msg-act[data-tip]::after {
+		content: attr(data-tip);
+		position: absolute; top: calc(100% + 6px); left: 50%;
+		transform: translate(-50%, -2px);
+		padding: 3px 8px;
+		border-radius: var(--su-radius-md);
+		background: color-mix(in srgb, var(--su-text-0) 92%, transparent);
+		color: var(--su-surface-0);
+		font-size: var(--su-font-xs); font-weight: 500; line-height: 1.4;
+		white-space: nowrap;
+		pointer-events: none;
+		opacity: 0; visibility: hidden;
+		box-shadow: var(--su-shadow-md);
+		transition: opacity var(--su-transition), transform var(--su-transition), visibility var(--su-transition);
+		z-index: 30;
+	}
+	.chat-msg-act[data-tip]:last-child::after {
+		left: auto; right: 0;
+		transform: translateY(-2px);
+	}
+	@@media (hover: hover) {
+		.chat-msg-act[data-tip]:hover::after,
+		.chat-msg-act[data-tip]:focus-visible::after {
+			opacity: 1; visibility: visible;
+			transform: translate(-50%, 0);
+		}
+		.chat-msg-act[data-tip]:last-child:hover::after,
+		.chat-msg-act[data-tip]:last-child:focus-visible::after {
+			transform: translateY(0);
+		}
+	}
 
 	/* 无气泡头时（聚合界面内的分段）操作条置于内容之后 */
 	.chat-msg-foot {
@@ -414,12 +498,46 @@
 		overflow-x: auto; word-break: break-word;
 	}
 
-	/* ── Typing cursor ─────────────────────────────── */
-	.chat-msg-cursor {
-		display: inline-block; animation: cursorBlink 1s infinite;
-		font-weight: bold; color: var(--su-accent);
+	/* ── Generation activity animation ───────────────
+	   动画直接作用在正在更新的目标（思维链 / 正文 / 工具调用）上，
+	   不再在消息里放一个独立成行的光标或「生成中」文字标签。 */
+	@@keyframes chatStreamSweep {
+		from { background-position: 200% 0; }
+		to { background-position: -200% 0; }
 	}
-	@@keyframes cursorBlink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+	@@keyframes chatStreamDot {
+		0%, 80%, 100% { transform: scale(.6); opacity: .35; }
+		40% { transform: scale(1); opacity: 1; }
+	}
+	@@keyframes chatPendingGlow {
+		0%, 100% { box-shadow: var(--su-shadow-sm); }
+		50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--su-accent) 14%, transparent), var(--su-shadow-sm); }
+	}
+	.chat-stream-wave {
+		display: inline-flex; align-items: center; gap: 3px;
+		margin-left: 6px; vertical-align: middle;
+	}
+	.chat-stream-wave i {
+		width: 5px; height: 5px; border-radius: 50%;
+		background: var(--su-accent);
+		animation: chatStreamDot 1.2s ease-in-out infinite;
+	}
+	.chat-stream-wave i:nth-child(2) { animation-delay: .15s; }
+	.chat-stream-wave i:nth-child(3) { animation-delay: .3s; }
+	.chat-stream-target { position: relative; }
+	.chat-stream-target::after {
+		content: ''; position: absolute; inset: -2px -4px;
+		border-radius: var(--su-radius-md);
+		background: linear-gradient(100deg,
+			transparent 32%,
+			color-mix(in srgb, var(--su-accent) 12%, transparent) 50%,
+			transparent 68%);
+		background-size: 250% 100%;
+		animation: chatStreamSweep 2s linear infinite;
+		pointer-events: none;
+	}
+	.chat-msg.chat-msg-pending { animation: chatPendingGlow 1.8s ease-in-out infinite; }
+	.chat-msg-thinking.is-streaming summary { color: var(--su-accent); }
 
 	/* ── Edit mode ─────────────────────────────────── */
 	.chat-msg-edit { display: flex; flex-direction: column; gap: var(--su-space-1); }

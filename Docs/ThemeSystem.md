@@ -119,6 +119,8 @@
 | `RadiusMd` | `--su-radius-md` | `6px`  | 默认圆角（按钮、输入框） |
 | `RadiusLg` | `--su-radius-lg` | `10px` | 大元素（卡片、模态框）   |
 
+另有固定工具变量 `--su-radius-full: 999px`（胶囊形控件，不随主题半径配置变化）。
+
 ### Spacing（8 级间距）
 
 | 属性      | CSS 变量        | 默认值 |

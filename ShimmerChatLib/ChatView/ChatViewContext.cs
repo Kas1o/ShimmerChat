@@ -50,6 +50,12 @@ namespace ShimmerChatLib.ChatView
 		/// <summary>删除单条消息。</summary>
 		public required Func<Message, Task> DeleteMessageAsync { get; init; }
 
+		/// <summary>
+		/// 删除一组消息（例如删除聚合界面的整个回合块）。
+		/// 可选能力：为 <c>null</c> 时界面应逐条调用 <see cref="DeleteMessageAsync"/> 回退。
+		/// </summary>
+		public Func<IReadOnlyList<Message>, Task>? DeleteMessagesAsync { get; init; }
+
 		/// <summary>删除该消息及其之后的所有消息（Shift + 删除）。</summary>
 		public required Func<Message, Task> DeleteMessagesFromAsync { get; init; }
 

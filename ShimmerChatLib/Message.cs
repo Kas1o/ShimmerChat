@@ -23,8 +23,24 @@ namespace ShimmerChatLib
         PostProcessing
     }
 
-	public class Message
+    /// <summary>
+    /// 本轮生成最近一次发生变更的目标区域，供对话界面把生成动画放在真正更新的位置，
+    /// 而不是固定显示在某个正文区里。
+    /// </summary>
+    public enum MessageGenerationTarget
     {
+        /// <summary>尚未收到首个增量，或当前没有可归属的变更目标</summary>
+        None,
+        /// <summary>思维链（thinking）正在更新</summary>
+        Thinking,
+        /// <summary>正文内容正在更新</summary>
+        Content,
+        /// <summary>工具调用（toolCalls）正在更新</summary>
+        ToolCall
+    }
+
+	public class Message
+	{
         public Guid Id { get; set; } = Guid.NewGuid();
 
         [JsonProperty]
@@ -128,12 +144,23 @@ namespace ShimmerChatLib
             set
             {
                 _generationState = value;
+                // 退出首次生成（完成 / 后处理 / 重新生成待首个增量）时清空目标，
+                // 避免历史消息或后处理阶段残留上一次的动画目标。
+                if (value != MessageGenerationState.Generating)
+                    GenerationTarget = MessageGenerationTarget.None;
                 if (GenerationStateChanged != null)
                 {
                     GenerationStateChanged(this, EventArgs.Empty);
                 }
             }
         }
+
+        /// <summary>
+        /// 当前生成目标（由生成会话在流式增量时更新）。非生成态时恒为 <see cref="MessageGenerationTarget.None"/>，
+        /// 仅运行时使用，不持久化。
+        /// </summary>
+        [JsonIgnore]
+        public MessageGenerationTarget GenerationTarget { get; set; } = MessageGenerationTarget.None;
 
         // 为了向后兼容，保留 IsStreaming 属性
         [JsonIgnore]

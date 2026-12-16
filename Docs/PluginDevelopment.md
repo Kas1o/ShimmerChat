@@ -645,6 +645,7 @@ if (PanelContext is LiveAgentPanelContext live)
 | `SendAsync(text)` / `SendWithImagesAsync(text, images)` | 发送消息（启动生成）；带图版本接收已持久化的 `MessageImage` 附件列表，文本可为空 |
 | `StopGenerationAsync()` | 停止生成 |
 | `DeleteMessageAsync` / `DeleteMessagesFromAsync` | 删除单条 / 从此处删除后续消息 |
+| `DeleteMessagesAsync` | 可选：整块删除一组消息（聚合回合）；未提供时界面逐条调用 `DeleteMessageAsync` 回退 |
 | `RegenerateFromAsync` / `ContinueFromAsync` | 重新生成 / 续写 |
 | `RenameAsync(name)` | 重命名当前对话并持久化；名称去除首尾空白后为空时返回 `false`（原标题不变），由界面提示用户 |
 | `MarkDirty()` / `RequestRefreshAsync()` | 持久化 / 请求宿主重绘 |
@@ -671,6 +672,12 @@ if (PanelContext is LiveAgentPanelContext live)
   工具执行 / 后处理 / 等待回答期间单条消息已经结束生成，但回合仍在进行，折叠区域应保持展开；
   用户手动开合后以用户的选择为准（推荐 `open` 属性 + `@onclick:preventDefault` 自行切换，避免 `ontoggle` 与重渲染互相覆盖）。
   内置聚合界面即按此规则处理「工具调用活动」块。
+- 生成中的视觉反馈跟随 `Message.GenerationTarget`（`Thinking` / `Content` / `ToolCall`）：由宿主在流式增量到达时
+  按最后发生变化的区域更新，退出首次生成时自动清空。内置界面据此把 `.chat-stream-target` 动画与 `.chat-stream-wave`
+  波点放在当前目标区域上，不再在正文中输出独立一行的光标或「生成中」文字；`ChatViewShell` 已提供对应基础样式。
+- `Sender.System` 的消息由内置界面统一渲染为 `.chat-msg-system` 卡片（标签取 `msg.system`），与 AI / 用户气泡区分。
+- 内置聚合界面的回合固定横向填满消息列，整块操作（重新生成 / 复制整块 / 删除整块）位于回合头部，
+  分段内的操作条默认收起、悬停或聚焦时显示。
 
 ### 首页 Widget（IHomeWidget）
 

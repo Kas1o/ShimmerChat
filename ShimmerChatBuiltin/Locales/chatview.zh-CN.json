@@ -5,5 +5,13 @@
   "chatview.aggregated.desc": "把一次工具调用循环里的连续 AI / 工具消息合并到同一个气泡中，正文与工具调用分离：工具调用统一折叠成「工具调用活动」，无论调用一次还是多次。",
   "chatview.agg.tool_activity": "工具调用活动",
   "chatview.agg.tool_activity_meta": "{0} 轮 · {1} 次调用",
-  "chatview.agg.turn_meta": "{0} 个步骤 · {1} 次工具调用"
+  "chatview.agg.turn_meta": "{0} 个步骤 · {1} 次工具调用",
+  "chatview.agg.regenerate": "重新生成",
+  "chatview.agg.copy_turn": "复制整块",
+  "chatview.agg.delete_turn": "删除整块",
+  "chatview.agg.delete_turn_title": "删除整块",
+  "chatview.agg.delete_turn_confirm": "将删除这一整块中的 {0} 条消息，且无法撤销。确定继续吗？",
+  "chatview.action.delete_tip": "删除（Shift + 点击删除后续所有消息）",
+  "chatview.action.prev_version": "上一个版本",
+  "chatview.action.next_version": "下一个版本"
 }

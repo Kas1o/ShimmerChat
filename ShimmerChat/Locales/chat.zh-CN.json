@@ -38,6 +38,8 @@
   "msg.streaming": "生成中…",
   "msg.label_thinking": "思考：",
   "msg.label_content": "内容：",
-  "msg.thinking": "思考中…",
+  "msg.thinking": "思考中",
+  "msg.thinking_done": "思考过程",
+  "msg.system": "系统",
   "msg.default_user": "用户"
 }
