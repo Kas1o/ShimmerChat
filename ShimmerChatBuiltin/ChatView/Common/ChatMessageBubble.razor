@@ -156,6 +156,10 @@
 		{
 			<div class="@BodyClass">
 				@DisplayContent
+				@if (ContentActive)
+				{
+					<span class="chat-stream-wave chat-stream-tail" aria-hidden="true"><i></i><i></i><i></i></span>
+				}
 			</div>
 		}
 	}
@@ -275,8 +279,8 @@
 
 	private string BubbleClass => IsPendingActive ? $"chat-msg {MsgClass} chat-msg-pending" : $"chat-msg {MsgClass}";
 	private string ThinkingClass => ThinkingActive ? "chat-msg-thinking is-streaming" : "chat-msg-thinking";
-	private string ThinkingBodyClass => ThinkingActive ? "chat-msg-thinking-body chat-stream-target" : "chat-msg-thinking-body";
-	private string BodyClass => ContentActive ? "chat-msg-body chat-stream-target" : "chat-msg-body";
+	private string ThinkingBodyClass => "chat-msg-thinking-body";
+	private string BodyClass => "chat-msg-body";
 
 	private string? CachedUserName
 	{

@@ -673,8 +673,9 @@ if (PanelContext is LiveAgentPanelContext live)
   用户手动开合后以用户的选择为准（推荐 `open` 属性 + `@onclick:preventDefault` 自行切换，避免 `ontoggle` 与重渲染互相覆盖）。
   内置聚合界面即按此规则处理「工具调用活动」块。
 - 生成中的视觉反馈跟随 `Message.GenerationTarget`（`Thinking` / `Content` / `ToolCall`）：由宿主在流式增量到达时
-  按最后发生变化的区域更新，退出首次生成时自动清空。内置界面据此把 `.chat-stream-target` 动画与 `.chat-stream-wave`
-  波点放在当前目标区域上，不再在正文中输出独立一行的光标或「生成中」文字；`ChatViewShell` 已提供对应基础样式。
+  按最后发生变化的区域更新，退出首次生成时自动清空。内置界面据此在思维链标题旁与正文末尾输出 `.chat-stream-wave`
+  波点（正文末尾额外带 `.chat-stream-tail`），不再给思维链或正文叠加扫光带；`.chat-stream-target` 扫光带只用于工具调用区域，
+  也不再在正文中输出独立一行的光标或「生成中」文字；`ChatViewShell` 已提供对应基础样式。
 - `Sender.System` 的消息由内置界面统一渲染为 `.chat-msg-system` 卡片（标签取 `msg.system`），与 AI / 用户气泡区分。
 - 内置聚合界面的回合固定横向填满消息列，整块操作（重新生成 / 复制整块 / 删除整块）位于回合头部，
   分段内的操作条默认收起、悬停或聚焦时显示。

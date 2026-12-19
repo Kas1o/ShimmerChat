@@ -442,6 +442,8 @@
 	}
 	.chat-msg-body p { margin: 0 0 var(--su-space-2); }
 	.chat-msg-body p:last-child { margin-bottom: 0; }
+	/* 正文末尾有生产提示时，末段不再保留额外下边距，避免波点与正文脱节 */
+	.chat-msg-body p:has(+ .chat-stream-tail) { margin-bottom: 0; }
 	.chat-msg-body pre {
 		background: var(--su-surface-3); border-radius: var(--su-radius-md);
 		padding: var(--su-space-3); overflow-x: auto;
@@ -499,8 +501,8 @@
 	}
 
 	/* ── Generation activity animation ───────────────
-	   动画直接作用在正在更新的目标（思维链 / 正文 / 工具调用）上，
-	   不再在消息里放一个独立成行的光标或「生成中」文字标签。 */
+	   思维链与正文不再叠加扫光带：思维链标题旁与正文末尾用同一组波点提示生成中，
+	   扫光带只保留给工具调用区域；不再在消息里放一个独立成行的光标或「生成中」文字标签。 */
 	@@keyframes chatStreamSweep {
 		0% { transform: translateX(0%); opacity: 0; }
 		12% { opacity: 1; }
@@ -526,6 +528,12 @@
 	}
 	.chat-stream-wave i:nth-child(2) { animation-delay: .15s; }
 	.chat-stream-wave i:nth-child(3) { animation-delay: .3s; }
+	/* 正文末尾的生产中提示：比标题旁的波点更小，并且跟在正文内容之后 */
+	.chat-stream-tail {
+		margin: 2px 0 0;
+		vertical-align: middle;
+	}
+	.chat-stream-tail i { width: 4px; height: 4px; }
 	.chat-stream-target { position: relative; }
 	.chat-stream-target::after {
 		content: ''; position: absolute;

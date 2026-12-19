@@ -452,23 +452,28 @@ public class ChatViewRenderTests
         html.Should().NotContain("msg.streaming");
         html.Should().Contain("aria-busy=\"true\"");
 
-        // 动画只落在当前生成目标上
-        CountOccurrences(html, "chat-stream-target\"").Should().Be(1);
+        // 扫光带只保留给工具调用；思维链与正文不再使用扫光带
+        html.Should().NotContain("chat-msg-thinking-body chat-stream-target");
+        html.Should().NotContain("chat-msg-body chat-stream-target");
         switch (target)
         {
             case MessageGenerationTarget.Thinking:
+                CountOccurrences(html, "chat-stream-target\"").Should().Be(0);
                 html.Should().Contain("chat-msg-thinking is-streaming");
-                html.Should().Contain("chat-msg-thinking-body chat-stream-target");
                 html.Should().Contain("class=\"chat-stream-wave\"");
+                html.Should().NotContain("class=\"chat-stream-wave chat-stream-tail\"");
                 break;
             case MessageGenerationTarget.Content:
-                html.Should().Contain("chat-msg-body chat-stream-target");
+                CountOccurrences(html, "chat-stream-target\"").Should().Be(0);
                 html.Should().Contain("msg.thinking_done");
-                html.Should().NotContain("class=\"chat-stream-wave\"");
+                // 正文末尾保留一组收敛的波点作为生产中提示
+                html.Should().Contain("class=\"chat-stream-wave chat-stream-tail\"");
                 break;
             case MessageGenerationTarget.ToolCall:
+                CountOccurrences(html, "chat-stream-target\"").Should().Be(1);
                 html.Should().Contain("toolcalls chat-stream-target");
                 html.Should().Contain("tc-item is-streaming");
+                html.Should().NotContain("class=\"chat-stream-wave chat-stream-tail\"");
                 break;
         }
     }
@@ -482,6 +487,7 @@ public class ChatViewRenderTests
         html.Should().Contain("chat-msg-pending\"");
         html.Should().Contain("aria-busy=\"true\"");
         html.Should().NotContain("chat-stream-target\"");
+        html.Should().NotContain("class=\"chat-stream-wave chat-stream-tail\"");
         html.Should().NotContain("chat-msg-cursor");
     }
 
@@ -498,6 +504,7 @@ public class ChatViewRenderTests
         message.GenerationTarget.Should().Be(MessageGenerationTarget.None);
         html.Should().NotContain("chat-msg-pending\"");
         html.Should().NotContain("chat-stream-target\"");
+        html.Should().NotContain("class=\"chat-stream-wave chat-stream-tail\"");
         html.Should().NotContain("chat-msg-cursor");
     }
 
