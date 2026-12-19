@@ -106,7 +106,7 @@
 		{
 			var parts = Unit.Blocks
 				.OfType<ChatTextBlock>()
-				.Select(b => b.Assistant.CurrentVersion?.Content)
+				.Select(b => b.Assistant.Content)
 				.Where(content => !string.IsNullOrWhiteSpace(content))
 				.ToArray();
 			return parts.Length == 0 ? null : string.Join("\n\n", parts);

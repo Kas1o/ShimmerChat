@@ -73,7 +73,7 @@ public abstract class CompactionTestBase
     {
         sender = sender,
         timestamp = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-        message = new ChatMessage { Content = content }
+        Content = content
     };
 
     protected static Chat ChatWith(params Message[] messages)
@@ -103,8 +103,7 @@ public abstract class CompactionTestBase
 
     protected static void InsertMessage(Chat chat, int index, Message message)
     {
-        chat.Messages.Insert(index, message);
-        chat.NormalizeOrder();
+        chat.InsertMessageAtActiveIndex(index, message);
     }
 
     protected PersistentEnv NewPersistent(Chat chat, bool withStore = false) => new()
@@ -216,18 +215,18 @@ public class AutoCompactNodeTests : CompactionTestBase
             .Contain("old-0").And.Contain("old-3").And.NotContain("kept-0");
 
         chat.Messages.Should().HaveCount(7);
-        chat.ValidateOrder().Should().BeNull();
+        chat.ValidateTree().Should().BeNull();
         var anchor = chat.Messages[4];
         anchor.sender.Should().Be(Sender.System);
-        anchor.message.Content.Should().Be("HANDOFF");
+        anchor.Content.Should().Be("HANDOFF");
         CompactMetadata.TryRead(anchor, out var data, out var error).Should().BeTrue(error);
         data!.Source.Should().Be(CompactSources.PreGenerationAuto);
         data.Text.Should().Be("HANDOFF");
         data.Hash.Should().Be(CompactHash.Compute(originalPrefix));
         data.CompressedCount.Should().Be(4);
         data.CompressedThroughMessageId.Should().Be(originalPrefix[^1].Id.ToString());
-        chat.Messages[5].message.Content.Should().Be("kept-0");
-        chat.Messages[6].message.Content.Should().Be("kept-1");
+        chat.Messages[5].Content.Should().Be("kept-0");
+        chat.Messages[6].Content.Should().Be("kept-1");
 
         StoreMock.Verify(s => s.DeleteAllMessages(chat.Guid), Times.Once);
         StoreMock.Verify(s => s.InsertMessage(chat.Guid, It.IsAny<Message>()), Times.Exactly(7));
@@ -328,12 +327,12 @@ public class AutoCompactNodeTests : CompactionTestBase
     public async Task Boundary_DoesNotSplitToolCallFromItsResults()
     {
         var assistant = Msg(Sender.AI, "");
-        assistant.message.toolCalls =
+        assistant.ToolCalls =
         [
             new ToolCall { id = "c1", name = "search", arguments = "{}" }
         ];
         var toolResult = Msg(Sender.ToolResult, "result");
-        toolResult.message.id = "c1";
+        toolResult.ApiMessageId = "c1";
         var chat = ChatWith(
             Msg(Sender.User, "go"),
             assistant,
@@ -377,7 +376,7 @@ public class RequestCompactNodeTests : CompactionTestBase
         chat.Messages.Should().HaveCount(2);
         var prompt = chat.Messages[1];
         prompt.sender.Should().Be(Sender.System);
-        prompt.message.Content.Should().Be("Please compact.");
+        prompt.Content.Should().Be("Please compact.");
         prompt.Metadata.Should().ContainKey(CompactMetadata.RequestMetadataKey);
     }
 
@@ -400,7 +399,7 @@ public class RequestCompactNodeTests : CompactionTestBase
         context.Env.LoopDirective.Should().Be(PostLoopDirective.Stop);
         context.Env.ChatMutated.Should().BeTrue();
         chat.Messages.Should().Equal(prefix0, prefix1, current);
-        chat.ValidateOrder().Should().BeNull();
+        chat.ValidateTree().Should().BeNull();
 
         CompactMetadata.TryRead(current, out var data, out var error).Should().BeTrue(error);
         data!.Text.Should().Be("HANDOFF");
@@ -617,7 +616,7 @@ public class ApplyCompactNodeTests : CompactionTestBase
         var chat = ChatWith(prefix0, prefix1);
         var anchor = CreateAnchor(chat, 2, "HANDOFF");
         chat.AddMessage(anchor);
-        prefix0.message = new ChatMessage { Content = "edited" };
+        prefix0.Content = "edited";
         var context = Pre(chat);
         await new AppendChatMessagesNode().ExecuteAsync(context);
         var before = context.Env.Transient.Fragments.Count;
@@ -637,7 +636,7 @@ public class ApplyCompactNodeTests : CompactionTestBase
         var chat = ChatWith(prefix0, prefix1);
         var anchor = CreateAnchor(chat, 2, "HANDOFF");
         chat.AddMessage(anchor);
-        prefix0.message = new ChatMessage { Content = "edited" };
+        prefix0.Content = "edited";
         var context = Pre(chat);
         await new AppendChatMessagesNode().ExecuteAsync(context);
 
@@ -694,7 +693,7 @@ public class ApplyCompactNodeTests : CompactionTestBase
     public async Task CompressedToolCallPlaceholder_IsRemovedWithItsAssistant()
     {
         var assistant = Msg(Sender.AI, "");
-        assistant.message.toolCalls =
+        assistant.ToolCalls =
         [
             new ToolCall { id = "c1", name = "search", arguments = "{}" }
         ];

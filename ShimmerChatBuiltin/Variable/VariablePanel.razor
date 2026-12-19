@@ -264,7 +264,7 @@
 
     public void OnToolCallResult(Message message)
     {
-        if (message.message.Content.Contains("Variable"))
+        if (message.Content.Contains("Variable"))
         {
             LoadVariables();
             InvokeAsync(StateHasChanged);

@@ -99,7 +99,7 @@ public class PostToolCallSuspensionTests
         env.Suspension.Should().BeNull();
         env.Chat.Messages.Should().HaveCount(2);
         env.Chat.Messages.Should().OnlyContain(m =>
-            m.CurrentVersion!.Content!.Contains(ToolErrorCodes.SuspensionUnsupported));
+            m.Content!.Contains(ToolErrorCodes.SuspensionUnsupported));
     }
 
     [Fact]

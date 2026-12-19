@@ -20,7 +20,7 @@ namespace ShimmerChatLib.Generation
         /// <param name="initialMessages">
         /// 生成前按顺序写入新 Chat 的初始消息，可为空集合。
         /// 由提供器自行构造，因此可以是一条或多条、使用不同发送者；
-        /// 其中的 <see cref="Message.Order"/> 由宿主统一分配。
+        /// 宿主会按列表顺序把它们串成单链，提供器不要自行设置树字段。
         /// </param>
         /// <param name="overrides">
         /// 本次生成的管线树覆盖；为 null 时宿主从提供器实例拉取

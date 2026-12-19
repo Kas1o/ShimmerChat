@@ -73,18 +73,14 @@ internal static class WebSearchTestData
 
     public static Chat CreateChatWithUserMessage(string content)
     {
-        return new Chat
+        var chat = new Chat { Name = "TestChat" };
+        var message = new Message
         {
-            Name = "TestChat",
-            Messages = new ObservableCollection<Message>
-            {
-                new()
-                {
-                    timestamp = DateTime.Now,
-                    sender = Sender.User,
-                    message = new SharperLLM.Util.ChatMessage { Content = content }
-                }
-            }
+            timestamp = DateTime.Now,
+            sender = Sender.User,
+            Content = content
         };
+        chat.SetLinearMessages([message]);
+        return chat;
     }
 }

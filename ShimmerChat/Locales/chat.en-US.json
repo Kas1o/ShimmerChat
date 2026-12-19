@@ -4,6 +4,7 @@
   "chat.rename_placeholder": "Chat name",
   "chat.rename_failed_title": "Rename failed",
   "chat.rename_empty": "The chat name cannot be empty.",
+  "chat.branch_switch_failed": "Branch switch failed",
   "chat.scroll_to_bottom": "Jump to latest message",
   "chat.send": "Send",
   "chat.stop_generation": "Stop generating",

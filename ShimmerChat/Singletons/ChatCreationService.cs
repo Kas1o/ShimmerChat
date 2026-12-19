@@ -75,37 +75,47 @@ namespace ShimmerChat.Singletons
 		}
 
 		/// <summary>
-		/// 发送 Agent 的问候语（含备选版本）。没有配置问候语时不写任何消息。
+		/// 发送 Agent 的问候语。主问候语与备选问候语是根位置的同级分支；没有配置问候语时不写任何消息。
 		/// </summary>
 		private void AddGreetingMessages(Agent agent, Chat chat, DateTime now)
 		{
 			if (string.IsNullOrEmpty(agent.Greeting) && (agent.AlternativeGreetings == null || agent.AlternativeGreetings.Count == 0))
 				return;
 
-			var welcomeMessage = new Message
-			{
-				sender = Sender.AI,
-				timestamp = now,
-				message = new ChatMessage
-				{
-					Content = agent.Greeting ?? ""
-				}
-			};
-
+			var greetingTexts = new List<string> { agent.Greeting ?? "" };
 			if (agent.AlternativeGreetings != null)
 			{
 				foreach (var altGreeting in agent.AlternativeGreetings)
 				{
 					if (!string.IsNullOrEmpty(altGreeting) && altGreeting != agent.Greeting)
-					{
-						welcomeMessage.AddVersion(new ChatMessage { Content = altGreeting });
-					}
+						greetingTexts.Add(altGreeting);
 				}
 			}
 
-			welcomeMessage.CurrentVersionIndex = 0;
-			chat.AddMessage(welcomeMessage);
-			chat.SaveMessage(_messageStore, welcomeMessage);
+			Message? primary = null;
+			foreach (var text in greetingTexts)
+			{
+				var node = new Message
+				{
+					sender = Sender.AI,
+					timestamp = now,
+					Content = text
+				};
+
+				if (primary == null)
+				{
+					chat.AddMessage(node);
+					primary = node;
+				}
+				else
+				{
+					chat.AddBranch(primary, node);
+				}
+				chat.SaveMessage(_messageStore, node);
+			}
+
+			if (primary != null)
+				chat.SelectBranch(primary, _messageStore);
 		}
 	}
 }

@@ -485,14 +485,13 @@
 
                         @foreach (var message in _selectedSession.Messages.Skip(window.Start).Take(window.Count))
                         {
-                            var content = message.CurrentVersion;
-                            var markup = content == null ? null : GetMarkup(message, content);
+                            var markup = GetMarkup(message);
                             <article class="sx-msg @SenderClass(message.sender)">
                                 <span class="sx-msg-role" title="@SenderLabel(message.sender)">@SenderShortLabel(message.sender)</span>
                                 <div class="sx-msg-main">
                                     <div class="sx-msg-head">
                                         <span class="sx-msg-time">@message.timestamp.ToString("HH:mm:ss")</span>
-                                        @if (content?.toolCalls is { Count: > 0 } toolCalls)
+                                        @if (message.ToolCalls is { Count: > 0 } toolCalls)
                                         {
                                             @* 工具名在头部一行内，参数折叠：展开才占高度，且不再重复显示工具名。 *@
                                             <details class="sx-msg-tools">
@@ -521,11 +520,11 @@
                                         </details>
                                     }
 
-                                    @if (content == null)
+                                    @if (!markup.HasBody && string.IsNullOrEmpty(message.Thinking) && message.ToolCalls is not { Count: > 0 })
                                     {
                                         <div class="sx-msg-body su-text-2">@Loc["panel_sub_agent_sessions.empty_message"]</div>
                                     }
-                                    else if (markup is { HasBody: true })
+                                    else if (markup.HasBody)
                                     {
                                         <div class="sx-msg-body">@markup.Body</div>
                                     }
@@ -616,10 +615,10 @@
 
     /// <summary>
     /// 消息渲染缓存。自动刷新每秒一次，若每次都重新跑 Markdown / 高亮，面板会明显卡顿；
-    /// 键是消息 Id（重读会话后对象会换新，但 Id 稳定），按版本号 + 文本校验失效。
+    /// 键是消息 Id（重读会话后对象会换新，但 Id 稳定），按文本校验失效。
     /// </summary>
     private sealed record MessageMarkup(
-        int VersionIndex, string? Content, string? Thinking, MarkupString Body, MarkupString? ThinkingMarkup)
+        string? Content, string? Thinking, MarkupString Body, MarkupString? ThinkingMarkup)
     {
         public bool HasBody => !string.IsNullOrEmpty(Body.Value);
     }
@@ -971,25 +970,24 @@
     /// 取消息的渲染结果。自动刷新每秒渲染一次，这里按「消息 Id + 版本 + 文本」复用，
     /// 只有内容真正变化（新消息、切版本、外部改写）才重新跑 Markdown。
     /// </summary>
-    private MessageMarkup GetMarkup(Message message, ChatMessage content)
+    private MessageMarkup GetMarkup(Message message)
     {
         if (_markupCache.TryGetValue(message.Id, out var cached)
-            && cached.VersionIndex == message.CurrentVersionIndex
-            && string.Equals(cached.Content, content.Content, StringComparison.Ordinal)
-            && string.Equals(cached.Thinking, content.thinking, StringComparison.Ordinal))
+            && string.Equals(cached.Content, message.Content, StringComparison.Ordinal)
+            && string.Equals(cached.Thinking, message.Thinking, StringComparison.Ordinal))
         {
             return cached;
         }
 
-        var body = string.IsNullOrWhiteSpace(content.Content)
+        var body = string.IsNullOrWhiteSpace(message.Content)
             ? new MarkupString("")
-            : Display.Render(content.Content);
+            : Display.Render(message.Content);
 
-        MarkupString? thinking = string.IsNullOrWhiteSpace(content.thinking)
+        MarkupString? thinking = string.IsNullOrWhiteSpace(message.Thinking)
             ? null
-            : RenderThinking(content.thinking!);
+            : RenderThinking(message.Thinking!);
 
-        var entry = new MessageMarkup(message.CurrentVersionIndex, content.Content, content.thinking, body, thinking);
+        var entry = new MessageMarkup(message.Content, message.Thinking, body, thinking);
 
         if (_markupCache.Count >= MarkupCacheLimit)
             _markupCache.Clear();

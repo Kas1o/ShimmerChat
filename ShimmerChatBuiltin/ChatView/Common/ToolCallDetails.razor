@@ -4,7 +4,7 @@
 @* 消息内联的工具调用列表（折叠展示参数）。 *@
 
 @{
-    var calls = message?.message?.toolCalls;
+    var calls = message?.ToolCalls;
 }
 @if (calls is { Count: > 0 })
 {

@@ -24,7 +24,7 @@ namespace ShimmerChatLib.Generation
     /// </para>
     /// <para>
     /// <b>本轮输出的权威来源是 <see cref="ResponseMessage"/>/<see cref="ResponseText"/></b>：
-    /// 宿主在提交阶段会用它覆盖 <see cref="CurrentMessage"/> 的当前版本。
+    /// 宿主在提交阶段会用它覆盖 <see cref="CurrentMessage"/> 的完整消息内容。
     /// <see cref="CurrentMessage"/> 用于定位本轮消息、删除它，或作为插入锚点。
     /// </para>
     /// </summary>

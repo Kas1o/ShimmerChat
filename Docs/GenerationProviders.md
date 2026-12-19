@@ -61,7 +61,7 @@ await runtime.TriggerAsync(messages, overrides: null, ct);
 ```
 
 - 可为 0..N 条消息，使用不同 `sender`（`Sender.User` / `Sender.AI` / `Sender.System`）；
-- `Order` 由宿主统一分配，提供器不要自行设置；
+- 初始消息按列表顺序串成单链树，提供器不要自行设置 `ParentId` / `Children` / `ActiveChildId`；
 - `overrides` 为 `null` 时，宿主回调提供器的 `GetPipelineOverrides()`；
 - 返回本次生成的 Chat GUID。
 

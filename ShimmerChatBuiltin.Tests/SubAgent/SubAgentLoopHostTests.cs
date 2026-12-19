@@ -25,7 +25,8 @@ public class SubAgentLoopHostTests
     {
         sender = Sender.ToolResult,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content, id = id }
+        Content = content,
+        ApiMessageId = id
     };
 
     [Fact]

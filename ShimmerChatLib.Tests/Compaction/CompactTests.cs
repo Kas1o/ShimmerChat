@@ -13,9 +13,8 @@ public class CompactTests
         long order = 0,
         DateTime? timestamp = null) => new()
     {
-        message = new ChatMessage { Content = content },
+        Content = content,
         sender = sender,
-        Order = order,
         timestamp = timestamp ?? new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)
     };
 
@@ -72,7 +71,7 @@ public class CompactTests
         var first = Msg("hello", order: 0);
         var before = CompactHash.Compute([first]);
 
-        first.message = new ChatMessage { Content = "hello again" };
+        first.Content = "hello again";
 
         CompactHash.Compute([first]).Should().NotBe(before);
     }
@@ -94,13 +93,13 @@ public class CompactTests
     public void Hash_IncludesToolCallsAndCustomProperties()
     {
         var message = Msg("", Sender.AI, order: 0);
-        message.message.toolCalls =
+        message.ToolCalls =
         [
             new SharperLLM.API.ToolCall { id = "call-1", name = "search", arguments = "{}" }
         ];
         var before = CompactHash.Compute([message]);
 
-        message.message.CustomProperties = new Dictionary<string, object> { ["temperature"] = 0.2 };
+        message.CustomProperties = new Dictionary<string, object> { ["temperature"] = 0.2 };
 
         CompactHash.Compute([message]).Should().NotBe(before);
     }
@@ -126,7 +125,7 @@ public class CompactTests
         var m2 = Msg("two", sender: Sender.AI, order: 1);
         var anchor = Msg("summary", Sender.System, order: 2);
         CompactMetadata.Write(anchor, NewData([m1, m2]));
-        m1.message = new ChatMessage { Content = "edited" };
+        m1.Content = "edited";
 
         CompactHistory.TryFindLatest([m1, m2, anchor], out var found, out _).Should().BeTrue();
         CompactHistory.Verify(found!, [m1, m2, anchor], out var error).Should().BeFalse();

@@ -3,9 +3,9 @@ using SharperLLM.Util;
 namespace ShimmerChatLib.Generation
 {
     /// <summary>
-    /// 后处理节点操作对话的薄封装：只负责落库与顺序号维护，不限制自由度。
+    /// 后处理节点操作对话树的薄封装：只负责把节点变换与落库封装成原子操作。
     /// 节点仍可绕过它直接操作 <see cref="PostGenerationEnv.Chat"/>，
-    /// 但那样需要自己调用 <see cref="Chat.SaveMessage"/> 并保证 <see cref="Message.Order"/> 与集合索引一致。
+    /// 但那样需要自己调用 <see cref="Chat.SaveMessage"/> 并维持父子/活动分支不变量。
     /// </summary>
     public static class PostChat
     {
@@ -33,14 +33,22 @@ namespace ShimmerChatLib.Generation
         {
             var msg = new Message
             {
-                message = message,
                 sender = sender,
                 timestamp = DateTime.Now,
-                Images = images is { Count: > 0 } ? [.. images] : null,
                 Metadata = metadata == null
                     ? new Dictionary<string, object>()
                     : new Dictionary<string, object>(metadata)
             };
+            msg.ApplyChatMessage(message);
+            var attachments = new List<MessageImage>();
+            if (images is { Count: > 0 })
+                attachments.AddRange(images);
+            if (message.Images is { Count: > 0 })
+            {
+                attachments.AddRange(message.Images.Select(image =>
+                    MessageImage.FromBase64(image.Base64, image.MimeType)));
+            }
+            msg.Images = attachments.Count > 0 ? attachments : null;
 
             env.Chat.AddMessage(msg);
             if (env.MessageStore is { } store)
@@ -50,7 +58,7 @@ namespace ShimmerChatLib.Generation
         }
 
         /// <summary>
-        /// 在 anchor 之后插入一条消息。顺序号由 Chat 统一重排并全量持久化，
+        /// 在 anchor 之后插入一条消息。树结构由 Chat 统一维护并全量持久化，
         /// 因此这里不依赖 timestamp 决定位置。
         /// </summary>
         public static Message InsertAfter(PostGenerationEnv env, Message anchor, ChatMessage message, string sender)
@@ -63,10 +71,15 @@ namespace ShimmerChatLib.Generation
 
             var msg = new Message
             {
-                message = message,
                 sender = sender,
                 timestamp = DateTime.Now
             };
+            msg.ApplyChatMessage(message);
+            if (message.Images is { Count: > 0 })
+            {
+                msg.Images = message.Images.Select(image =>
+                    MessageImage.FromBase64(image.Base64, image.MimeType)).ToList();
+            }
 
             if (env.MessageStore is { } store)
             {
@@ -74,19 +87,17 @@ namespace ShimmerChatLib.Generation
             }
             else
             {
-                // 虚拟会话：只改内存，顺序号仍需正确，否则宿主的一致性校验会报警
-                chat.Messages.Insert(index + 1, msg);
-                chat.NormalizeOrder();
+                chat.InsertMessageAtActiveIndex(index + 1, msg);
             }
 
             env.ChatMutated = true;
             return msg;
         }
 
-        /// <summary>改写目标消息的当前版本内容，并落库。</summary>
+        /// <summary>改写目标节点的完整内容，并落库。</summary>
         public static void Replace(PostGenerationEnv env, Message target, ChatMessage newVersion)
         {
-            target.message = newVersion;
+            target.ApplyChatMessage(newVersion, replaceImages: newVersion.Images != null);
             if (env.MessageStore is { } store)
                 env.Chat.SaveMessage(store, target);
             env.ChatMutated = true;
@@ -95,15 +106,7 @@ namespace ShimmerChatLib.Generation
         /// <summary>从对话与存储中删除目标消息。</summary>
         public static void Remove(PostGenerationEnv env, Message target)
         {
-            if (env.MessageStore is { } store)
-            {
-                env.Chat.DeleteMessage(store, target);
-            }
-            else
-            {
-                env.Chat.Messages.Remove(target);
-                env.Chat.NormalizeOrder();
-            }
+            env.Chat.DeleteMessage(env.MessageStore, target);
 
             env.ChatMutated = true;
         }

@@ -142,6 +142,7 @@
 		DeleteMessageAsync = DeleteMessage,
 		DeleteMessagesAsync = DeleteMessages,
 		DeleteMessagesFromAsync = DeleteMessagesFrom,
+		SelectBranchAsync = SelectBranchAsync,
 		RegenerateFromAsync = RegenerateFromMessage,
 		ContinueFromAsync = ContinueFromMessage,
 		RenameAsync = RenameChatAsync,
@@ -245,7 +246,7 @@
 		{
 			var message = new Message()
 			{
-				message = new SharperLLM.Util.ChatMessage { Content = text },
+				Content = text,
 				Images = images is { Count: > 0 } ? images.ToList() : null,
 				timestamp = DateTime.Now,
 				sender = ShimmerChatLib.Sender.User
@@ -268,7 +269,7 @@
 
 	async Task DeleteMessage(Message message)
 	{
-		if (message.IsGenerating)
+		if (sessionService.GetSession(ChatGuid) is { IsActive: true })
 		{
 			await sessionService.StopGeneration(ChatGuid);
 		}
@@ -280,7 +281,7 @@
 	{
 		if (chat == null || messages.Count == 0) return;
 
-		if (messages.Any(m => m.IsGenerating))
+		if (sessionService.GetSession(ChatGuid) is { IsActive: true })
 			await sessionService.StopGeneration(ChatGuid);
 
 		// 倒序逐条删除，避免删前面的消息导致后续索引重编号后漏删
@@ -296,65 +297,78 @@
 	{
 		if (chat == null) return;
 
-		var count = chat.Messages.Count - chat.Messages.IndexOf(message) - 1;
+		var count = chat.CountSubtree(message);
 		var confirmed = await popupService.ShowAsync(
 			string.Format(Loc["POPUP_DELETE_FROM"], count),
 			Loc["POPUP_DELETE_FROM_TITLE"], showCancel: true);
 		if (!confirmed) return;
 
-		if (message.IsGenerating)
+		if (sessionService.GetSession(ChatGuid) is { IsActive: true })
 			await sessionService.StopGeneration(ChatGuid);
 
-		var idx = chat.Messages.IndexOf(message);
-		if (idx < 0) return;
-		for (int i = chat.Messages.Count - 1; i >= idx; i--)
-			chat.DeleteMessage(messageStore, chat.Messages[i]);
+		if (chat.FindMessage(message.Id) == null) return;
+		chat.DeleteSubtree(messageStore, message);
 		GetDirty();
 		await Refresh();
+	}
+
+	async Task SelectBranchAsync(Message message)
+	{
+		if (chat == null) return;
+		if (session is { IsActive: true })
+		{
+			logger.LogInformation("[AgentChatPage] Branch switch ignored while generation is active.");
+			return;
+		}
+
+		try
+		{
+			chat.SelectBranch(message, messageStore);
+			GetDirty();
+			await Refresh();
+		}
+		catch (Exception ex)
+		{
+			logger.LogError(ex, "[AgentChatPage] Failed to switch branch to message {MessageId}.", message.Id);
+			await popupService.ShowAsync(ex.Message, Loc["chat.branch_switch_failed"]);
+		}
 	}
 	async Task RegenerateFromMessage(Message message)
 	{
 		if (chat == null) return;
+		if (message.sender != ShimmerChatLib.Sender.AI)
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Rejected AI branch for non-AI message {MessageId} (sender {Sender}).",
+				message.Id, message.sender);
+			return;
+		}
 
 		await sessionService.StopGeneration(ChatGuid);
 
 		// 重新读取 Agent，确保在其它连接中编辑的节点树 / 渲染树立即生效
 		ReloadAgent();
 
-		int messageIndex = chat.Messages.IndexOf(message);
-		if (messageIndex == -1) return;
+		if (!chat.AllMessages.Contains(message))
+			return;
 
-		var currentContent = message.CurrentVersion?.Content ?? "";
-		var currentThinking = message.CurrentVersion?.thinking ?? "";
-		var currentToolCalls = message.CurrentVersion?.toolCalls;
-
-		// 图像附件挂在 Message 上（与版本无关），因此这里只搬运文本版本
-		if (!string.IsNullOrEmpty(currentContent))
+		var branch = new Message
 		{
-			var versionMessage = new SharperLLM.Util.ChatMessage
-			{
-				Content = currentContent,
-				thinking = currentThinking,
-				toolCalls = currentToolCalls != null ? new List<SharperLLM.API.ToolCall>(currentToolCalls) : null
-			};
-			message.AddVersion(versionMessage);
-		}
-
-		message.GenerationState = MessageGenerationState.Regenerating;
-
-		for (int i = chat.Messages.Count - 1; i > messageIndex; i--)
-		{
-			chat.Messages.RemoveAt(i);
-		}
-
-		chat.SaveAllMessages(messageStore);
+			sender = ShimmerChatLib.Sender.AI,
+			timestamp = DateTime.Now,
+			Content = "",
+			GenerationState = MessageGenerationState.Regenerating
+		};
+		chat.AddBranch(message, branch);
+		chat.SaveMessage(messageStore, branch);
 		GetDirty();
 		await Refresh();
 
 		// 启动后台生成
 		session = sessionService.GetOrCreateSession(ChatGuid, AgentGuid);
 		SubscribeToSession(session);
-		sessionService.StartGeneration(session, agent!, chat, throwExceptionInsteadOfPopupErrorMessage);
+		sessionService.StartGeneration(session, agent!, chat, throwExceptionInsteadOfPopupErrorMessage,
+			targetMessage: branch);
 	}
 
 	async Task ContinueFromMessage(Message message)
@@ -551,7 +565,7 @@
 						else
 						{
 							chat = Chat.LoadAndMigrate(chatGuid, KVData, messageStore);
-							chat.LoadAllMessages(messageStore);
+							chat.LoadAllMessages(messageStore, KVData);
 
 							// 上次进程异常结束会留下停在 Generating / PostProcessing 的脏消息
 							HealInterruptedMessageStates();
@@ -563,8 +577,11 @@
 					}
 				}
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
+				logger.LogError(ex,
+					"[AgentChatPage] Failed to load chat {ChatGuid} for agent {AgentGuid}.",
+					ChatGuid, AgentGuid);
 				agent = null;
 				chat = null;
 			}
@@ -584,7 +601,7 @@
 	{
 		if (chat == null) return;
 
-		var stale = chat.Messages
+		var stale = chat.AllMessages
 			.Where(m => m.GenerationState != MessageGenerationState.Completed)
 			.ToList();
 		if (stale.Count == 0) return;
@@ -639,13 +656,13 @@
 				return;
 
 			var aiMessage = chat?.Messages.LastOrDefault(m => m.sender == ShimmerChatLib.Sender.AI);
-			if (aiMessage != null && !string.IsNullOrEmpty(aiMessage.CurrentVersion?.Content))
+			if (aiMessage != null && !string.IsNullOrEmpty(aiMessage.Content))
 			{
 				var notificationOptions = new
 				{
-					body = aiMessage.CurrentVersion.Content.Length > 100
-						? aiMessage.CurrentVersion.Content.Substring(0, 100) + "..."
-						: aiMessage.CurrentVersion.Content,
+					body = aiMessage.Content.Length > 100
+						? aiMessage.Content.Substring(0, 100) + "..."
+						: aiMessage.Content,
 					icon = Assets["favicon.png"],
 				};
 

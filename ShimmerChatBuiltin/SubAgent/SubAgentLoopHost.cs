@@ -126,7 +126,7 @@ public class SubAgentLoopHost : IToolCallLoopHost
         foreach (var msg in round.Appended)
         {
             var from = SenderToFrom(msg.sender);
-            var content = msg.CurrentVersion ?? new ChatMessage { Content = "" };
+            var content = msg.ToChatMessage();
 
             // 没有重建回调时（例如后处理管线缺失），直接追加到当前上下文；
             // 有重建时这些内容会由 conversation 重新构建，重复追加无害。

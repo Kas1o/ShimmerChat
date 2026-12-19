@@ -37,47 +37,33 @@ namespace ShimmerChatLib.Compaction
 
         private static JObject Canonicalize(Message message)
         {
-            var current = message.CurrentVersion;
             var obj = new JObject
             {
                 ["id"] = message.Id.ToString("N"),
-                ["order"] = message.Order,
                 ["sender"] = message.sender ?? "",
                 ["timestamp_utc_ticks"] = message.timestamp.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture),
-                ["content"] = current?.Content ?? ""
+                ["content"] = message.Content ?? ""
             };
 
-            if (current != null)
+            obj["thinking"] = message.Thinking;
+            obj["chat_message_id"] = message.ApiMessageId;
+
+            if (message.ToolCalls != null)
             {
-                obj["thinking"] = current.thinking;
-                obj["chat_message_id"] = current.id;
-
-                if (current.toolCalls != null)
+                obj["tool_calls"] = new JArray(message.ToolCalls.Select(call => new JObject
                 {
-                    obj["tool_calls"] = new JArray(current.toolCalls.Select(call => new JObject
-                    {
-                        ["name"] = call.name,
-                        ["id"] = call.id,
-                        ["arguments"] = call.arguments,
-                        ["index"] = call.index
-                    }));
-                }
-
-                if (current.Images != null)
-                {
-                    obj["images"] = new JArray(current.Images.Select(image => new JObject
-                    {
-                        ["mime_type"] = image.MimeType,
-                        ["base64"] = image.Base64
-                    }));
-                }
-
-                if (current.CustomProperties != null)
-                    obj["custom_properties"] = CanonicalizeObject(current.CustomProperties);
-
-                if (current.ProviderData != null)
-                    obj["provider_data"] = CanonicalizeObject(current.ProviderData);
+                    ["name"] = call.name,
+                    ["id"] = call.id,
+                    ["arguments"] = call.arguments,
+                    ["index"] = call.index
+                }));
             }
+
+            if (message.CustomProperties != null)
+                obj["custom_properties"] = CanonicalizeObject(message.CustomProperties);
+
+            if (message.ProviderData != null)
+                obj["provider_data"] = CanonicalizeObject(message.ProviderData);
 
             if (message.Images != null)
             {

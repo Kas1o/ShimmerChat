@@ -15,7 +15,7 @@ namespace ShimmerChatLib.Compaction
 
     /// <summary>
     /// 一条 compact 锚点消息持久化的摘要数据。
-    /// 锚点消息之前的所有消息构成被压缩前缀，<see cref="Hash"/> 与
+    /// 当前活动路径上锚点之前的所有消息构成被压缩前缀，<see cref="Hash"/> 与
     /// <see cref="CompressedCount"/> 用于在消费时验证摘要仍然对应当前历史。
     /// </summary>
     public sealed class CompactData

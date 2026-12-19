@@ -115,8 +115,8 @@ public class SubAgentResumeTests
 
         var toolResult = loaded.Session.Messages.LastOrDefault(m => m.sender == Sender.ToolResult);
         toolResult.Should().NotBeNull();
-        toolResult!.CurrentVersion!.id.Should().Be("c1");
-        toolResult.CurrentVersion.Content.Should().Contain("Postgres");
+        toolResult!.ApiMessageId.Should().Be("c1");
+        toolResult.Content.Should().Contain("Postgres");
     }
 
     [Fact]

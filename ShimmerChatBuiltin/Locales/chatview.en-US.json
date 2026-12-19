@@ -12,6 +12,6 @@
   "chatview.agg.delete_turn_title": "Delete block",
   "chatview.agg.delete_turn_confirm": "Delete all {0} messages in this block? This cannot be undone.",
   "chatview.action.delete_tip": "Delete (Shift+click to delete from here onward)",
-  "chatview.action.prev_version": "Previous version",
-  "chatview.action.next_version": "Next version"
+  "chatview.action.prev_version": "Previous branch",
+  "chatview.action.next_version": "Next branch"
 }

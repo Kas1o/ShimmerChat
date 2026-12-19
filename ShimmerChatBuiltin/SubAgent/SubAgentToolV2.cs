@@ -532,7 +532,7 @@ namespace ShimmerChatBuiltin.SubAgent
                 Services = _services,
                 Context = childContext
             };
-            persistent.Chat.Messages = new ObservableCollection<Message>(seedMessages);
+            persistent.Chat.SetLinearMessages(seedMessages.Select(m => m.CloneNode()).ToList());
 
             var subEnv = new PreGenerationEnv(persistent);
 
@@ -579,12 +579,12 @@ namespace ShimmerChatBuiltin.SubAgent
                 var roundTools = tools;
                 postProcessor = async msg =>
                 {
-                    var beforeIds = new HashSet<Guid>(persistent.Chat.Messages.Select(m => m.Id));
+                    var beforeIds = new HashSet<Guid>(persistent.Chat.AllMessages.Select(m => m.Id));
                     try
                     {
                         var result = await mgr.ExecuteAsync(postAgent, msg, fragments, persistent,
                             new PostPipelineContext { Tools = roundTools }, ct);
-                        var appended = persistent.Chat.Messages
+                        var appended = persistent.Chat.AllMessages
                             .Where(m => !beforeIds.Contains(m.Id))
                             .ToList();
                         return new SubAgentPostRound
@@ -613,11 +613,10 @@ namespace ShimmerChatBuiltin.SubAgent
             // 内存路径保持「种子消息 + conversation」，不依赖落盘成功。
             Func<List<(ChatMessage, PromptBuilder.From)>, Task<List<ContextSegment>>>? rebuildFragments = async (conversation) =>
             {
-                var fullChatMessages = new List<Message>(seedMessages);
+                var fullChatMessages = seedMessages.Select(m => m.CloneNode()).ToList();
                 fullChatMessages.AddRange(conversation.Select(a => SubAgentSessionMessages.FromPrompt(a)));
 
-                persistent.Chat.Messages = new ObservableCollection<Message>(fullChatMessages);
-                persistent.Chat.NormalizeOrder();
+                persistent.Chat.SetLinearMessages(fullChatMessages);
                 var newEnv = new PreGenerationEnv(persistent);
                 var newCtx = new PreNodeExecutionContext(newEnv, ct);
                 await rootNode.ExecuteAsync(newCtx);

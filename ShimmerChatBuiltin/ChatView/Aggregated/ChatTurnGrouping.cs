@@ -22,7 +22,7 @@ public sealed record ChatToolInteraction
 	public required bool AssistantTextSeparated { get; init; }
 
 	/// <summary>本次交互的工具调用次数。</summary>
-	public int ToolCount => Assistant?.CurrentVersion?.toolCalls?.Count ?? ToolResults.Count;
+	public int ToolCount => Assistant?.ToolCalls?.Count ?? ToolResults.Count;
 
 	/// <summary>本次交互仍在生成中（用于让活动块默认展开，展示实时进度）。</summary>
 	public bool IsGenerating => Assistant?.IsGenerating ?? false;
@@ -148,7 +148,7 @@ public static class ChatTurnGrouping
 				index++;
 			}
 
-			var toolCalls = assistant?.CurrentVersion?.toolCalls;
+			var toolCalls = assistant?.ToolCalls;
 
 			// Id 缺失或对不上时（部分 API 不回传稳定 Id），按顺序回退到该 AI 消息的工具调用名
 			if (toolCalls is { Count: > 0 })
@@ -160,7 +160,7 @@ public static class ChatTurnGrouping
 				}
 			}
 
-			bool hasContent = !string.IsNullOrWhiteSpace(assistant?.CurrentVersion?.Content);
+			bool hasContent = !string.IsNullOrWhiteSpace(assistant?.Content);
 			bool isToolInteraction = toolCalls is { Count: > 0 } || results.Count > 0;
 
 			if (hasContent)
@@ -205,7 +205,7 @@ public static class ChatTurnGrouping
 
 		foreach (var message in run)
 		{
-			var calls = message.CurrentVersion?.toolCalls;
+			var calls = message.ToolCalls;
 			if (calls == null) continue;
 
 			foreach (var call in calls)
@@ -220,7 +220,7 @@ public static class ChatTurnGrouping
 
 	private static string? ResolveToolName(Message toolResult, Dictionary<string, string> toolNames)
 	{
-		var id = toolResult.CurrentVersion?.id;
+		var id = toolResult.ApiMessageId;
 		if (string.IsNullOrEmpty(id)) return null;
 		return toolNames.TryGetValue(id, out var name) ? name : null;
 	}

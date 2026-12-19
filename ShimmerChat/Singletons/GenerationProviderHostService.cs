@@ -356,8 +356,7 @@ namespace ShimmerChat.Singletons
 
             foreach (var message in initialMessages)
             {
-                // Order 是 Chat 的排序契约，只由宿主分配；不信任提供器传入的值
-                message.Order = -1;
+                // 初始消息按提供器给出的顺序串成单链；树顺序只由 Chat 维护。
                 chat.AddMessage(message);
                 chat.SaveMessage(_messageStore, message);
             }

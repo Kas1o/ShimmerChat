@@ -160,21 +160,20 @@ namespace ShimmerChatBuiltin.Compaction
 
             var anchor = new Message
             {
-                message = new ChatMessage { Content = summary },
                 sender = Sender.System,
                 timestamp = DateTime.Now
             };
+            anchor.ApplyChatMessage(new ChatMessage { Content = summary });
             CompactMetadata.Write(anchor, data);
 
             if (env.Persistent.MessageStore is { } store)
             {
                 chat.InsertMessage(store, boundary, anchor);
+                chat.Save(env.Persistent.KVData);
             }
             else
             {
-                chat.Messages.Insert(boundary, anchor);
-                chat.NormalizeOrder();
-                chat.MessageCount = chat.Messages.Count;
+                chat.InsertMessageAtActiveIndex(boundary, anchor);
             }
 
             env.Persistent.DebugOutput.Write(
@@ -203,7 +202,7 @@ namespace ShimmerChatBuiltin.Compaction
 
                 if (boundary > startIndex
                     && string.Equals(messages[boundary - 1].sender, Sender.AI, StringComparison.OrdinalIgnoreCase)
-                    && messages[boundary - 1].CurrentVersion?.toolCalls is { Count: > 0 })
+                    && messages[boundary - 1].ToolCalls is { Count: > 0 })
                 {
                     boundary--;
                 }
@@ -214,10 +213,9 @@ namespace ShimmerChatBuiltin.Compaction
 
         private static int CountCompactChars(Message message)
         {
-            var current = message.CurrentVersion;
-            var count = current?.Content?.Length ?? 0;
-            if (current?.toolCalls != null)
-                count += current.toolCalls.Sum(call => (call.name?.Length ?? 0) + (call.arguments?.Length ?? 0));
+            var count = message.Content?.Length ?? 0;
+            if (message.ToolCalls != null)
+                count += message.ToolCalls.Sum(call => (call.name?.Length ?? 0) + (call.arguments?.Length ?? 0));
             return count;
         }
 
@@ -229,12 +227,10 @@ namespace ShimmerChatBuiltin.Compaction
                 if (message.GenerationState == MessageGenerationState.Regenerating)
                     continue;
 
-                var current = message.CurrentVersion;
-                builder.Append('[').Append(message.Order).Append("] ")
-                    .Append(RoleLabel(message.sender)).Append(": ")
-                    .AppendLine(current?.Content ?? "");
+                builder.Append(RoleLabel(message.sender)).Append(": ")
+                    .AppendLine(message.Content ?? "");
 
-                if (current?.toolCalls is { Count: > 0 } calls)
+                if (message.ToolCalls is { Count: > 0 } calls)
                 {
                     foreach (var call in calls)
                     {
@@ -243,7 +239,7 @@ namespace ShimmerChatBuiltin.Compaction
                     }
                 }
 
-                if (message.Images is { Count: > 0 } || current?.Images is { Count: > 0 })
+                if (message.Images is { Count: > 0 })
                     builder.AppendLine("  [images omitted]");
             }
 

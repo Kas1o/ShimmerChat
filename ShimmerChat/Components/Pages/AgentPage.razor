@@ -1126,7 +1126,7 @@
                 {
                     token.ThrowIfCancellationRequested();
                     var messages = messageStore.GetMessages(summary.Guid, 0, Math.Max(summary.MessageCount, 1));
-                    if (messages.Any(m => (m.message?.Content?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)))
+                    if (messages.Any(m => (m.Content?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)))
                     {
                         result.Add(summary);
                     }

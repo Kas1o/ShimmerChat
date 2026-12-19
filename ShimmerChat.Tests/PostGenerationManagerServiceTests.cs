@@ -115,7 +115,7 @@ public class PostGenerationManagerServiceTests
 
         result.ChatMutated.Should().BeTrue();
         chat.Messages.Should().ContainSingle();
-        chat.Messages[0].CurrentVersion!.Content.Should().Be("injected");
+        chat.Messages[0].Content.Should().Be("injected");
         _storeMock.Verify(s => s.InsertMessage(chat.Guid, It.IsAny<Message>()), Times.Once);
     }
 
@@ -143,7 +143,7 @@ public class PostGenerationManagerServiceTests
 
         chat.Messages.Should().ContainSingle();
         chat.Messages[0].sender.Should().Be(Sender.ToolResult);
-        chat.Messages[0].CurrentVersion!.Content.Should().Be("echoed");
+        chat.Messages[0].Content.Should().Be("echoed");
         _storeMock.Verify(s => s.InsertMessage(chat.Guid, It.IsAny<Message>()), Times.Once);
     }
 

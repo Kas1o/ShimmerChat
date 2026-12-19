@@ -16,7 +16,7 @@ public class CronProviderTriggerMessagesTests
 
         messages.Should().ContainSingle();
         messages[0].sender.Should().Be(Sender.System);
-        messages[0].CurrentVersion!.Content.Should().Be("morning");
+        messages[0].Content.Should().Be("morning");
     }
 
     [Theory]

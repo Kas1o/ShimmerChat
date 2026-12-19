@@ -112,7 +112,7 @@ public class MessageImageTests
         {
             sender = Sender.User,
             timestamp = DateTime.Now,
-            message = new ChatMessage { Content = "两张图" },
+            Content = "两张图",
             Images = new List<MessageImage>
             {
                 MessageImage.FromFile("abc123.png", "image/png"),
@@ -136,7 +136,7 @@ public class MessageImageTests
         {
             sender = Sender.User,
             timestamp = DateTime.Now,
-            message = new ChatMessage { Content = "纯文本" }
+            Content = "纯文本"
         };
 
         var reloaded = JsonConvert.DeserializeObject<Message>(JsonConvert.SerializeObject(message));

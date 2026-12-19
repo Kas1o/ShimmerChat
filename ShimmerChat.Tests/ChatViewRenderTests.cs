@@ -26,14 +26,14 @@ public class ChatViewRenderTests
     {
         sender = Sender.User,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content }
+        Content = content
     };
 
     private static Message UserMessageWithImages(string content, int imageCount) => new()
     {
         sender = Sender.User,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content },
+        Content = content,
         Images = Enumerable.Range(0, imageCount)
             .Select(_ => MessageImage.FromBase64("AAAA", "image/png"))
             .ToList()
@@ -43,20 +43,18 @@ public class ChatViewRenderTests
     {
         sender = Sender.AI,
         timestamp = DateTime.Now,
-        message = new ChatMessage
-        {
-            Content = content,
-            toolCalls = toolCalls.Length == 0
-                ? null
-                : toolCalls.Select(tc => new ToolCall { id = tc.id, name = tc.name, arguments = "{}" }).ToList()
-        }
+        Content = content,
+        ToolCalls = toolCalls.Length == 0
+            ? null
+            : toolCalls.Select(tc => new ToolCall { id = tc.id, name = tc.name, arguments = "{}" }).ToList()
     };
 
     private static Message ToolResultMessage(string content, string id) => new()
     {
         sender = Sender.ToolResult,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content, id = id }
+        Content = content,
+        ApiMessageId = id
     };
 
     private static Chat BuildChat(params Message[] messages)
@@ -79,6 +77,7 @@ public class ChatViewRenderTests
         DeleteMessageAsync = _ => Task.CompletedTask,
         DeleteMessagesFromAsync = _ => Task.CompletedTask,
         RegenerateFromAsync = _ => Task.CompletedTask,
+        SelectBranchAsync = _ => Task.CompletedTask,
         ContinueFromAsync = _ => Task.CompletedTask,
         RenameAsync = _ => Task.FromResult(true),
         MarkDirty = () => { },
@@ -357,7 +356,7 @@ public class ChatViewRenderTests
         {
             sender = Sender.System,
             timestamp = DateTime.Now,
-            message = new ChatMessage { Content = "archived by system" }
+            Content = "archived by system"
         };
 
         var html = await RenderAsync<StandardChatView>(BuildContext(BuildChat(system)));
@@ -389,6 +388,27 @@ public class ChatViewRenderTests
     }
 
     [Fact]
+    public async Task StandardChatView_RendersOnlyActiveBranchAndShowsSiblingCount()
+    {
+        var chat = new Chat { Name = "chat" };
+        var user = UserMessage("ask");
+        var oldAi = AssistantMessage("OLD-BRANCH");
+        var oldFollowUp = UserMessage("OLD-FOLLOW-UP");
+        chat.AddMessage(user);
+        chat.AddMessage(oldAi);
+        chat.AddMessage(oldFollowUp);
+        var newAi = AssistantMessage("NEW-BRANCH");
+        chat.AddBranch(oldAi, newAi);
+
+        var html = await RenderAsync<StandardChatView>(BuildContext(chat));
+
+        html.Should().Contain("NEW-BRANCH");
+        html.Should().NotContain("OLD-BRANCH");
+        html.Should().NotContain("OLD-FOLLOW-UP");
+        html.Should().Contain("2/2");
+    }
+
+    [Fact]
     public async Task ChatViewShell_KeepsMessageMinimumWidthAndHeaderRoom()
     {
         var html = await RenderAsync<StandardChatView>(
@@ -409,7 +429,7 @@ public class ChatViewRenderTests
         {
             sender = Sender.System,
             timestamp = DateTime.Now,
-            message = new ChatMessage { Content = "archived by system" }
+            Content = "archived by system"
         };
 
         var html = await RenderAsync<AggregatedChatView>(
@@ -425,12 +445,9 @@ public class ChatViewRenderTests
         {
             sender = Sender.AI,
             timestamp = DateTime.Now,
-            message = new ChatMessage
-            {
-                Content = includeContent ? "streaming content" : "",
-                thinking = "streaming thinking",
-                toolCalls = [new ToolCall { id = "c1", name = "read_file", arguments = "{\"path\":\"a\"}" }]
-            }
+            Content = includeContent ? "streaming content" : "",
+            Thinking = "streaming thinking",
+            ToolCalls = [new ToolCall { id = "c1", name = "read_file", arguments = "{\"path\":\"a\"}" }]
         };
         message.GenerationState = MessageGenerationState.Generating;
         message.GenerationTarget = target;

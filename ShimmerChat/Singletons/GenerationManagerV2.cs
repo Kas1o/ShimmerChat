@@ -402,7 +402,7 @@ namespace ShimmerChat.Singletons
                     await _onPostGenerationStarted();
 
                 // 快照消息集合：后处理节点会直接增删消息，靠比较前后 Id 集合找出新增项
-                var beforeIds = new HashSet<Guid>(_chat.Messages.Select(m => m.Id));
+                var beforeIds = new HashSet<Guid>(_chat.AllMessages.Select(m => m.Id));
                 var current = FindCurrentMessage();
 
                 var result = await RunPostPipelineAsync(fullResponse, current, ct);
@@ -490,7 +490,7 @@ namespace ShimmerChat.Singletons
                 if (_onMessagesCommitted == null)
                     return;
 
-                var appended = _chat.Messages
+                var appended = _chat.AllMessages
                     .Where(m => !beforeIds.Contains(m.Id))
                     .ToList();
 
@@ -506,29 +506,29 @@ namespace ShimmerChat.Singletons
             /// </summary>
             private void VerifyRound()
             {
-                var orderError = _chat.ValidateOrder();
-                if (orderError != null)
+                var treeError = _chat.ValidateTree();
+                if (treeError != null)
                 {
                     _manager._logger.LogWarning(
-                        "[GenerationManagerV2] Round {Round}: message order is inconsistent — {Error}. " +
-                        "Call Chat.NormalizeOrder() and re-persist if this came from a node.",
-                        _roundIndex, orderError);
+                        "[GenerationManagerV2] Round {Round}: message tree is inconsistent — {Error}. " +
+                        "Post-generation nodes must keep parent/children/active-branch invariants.",
+                        _roundIndex, treeError);
                     _manager._debugOutput.Write("GenerationManagerV2", "PostGeneration",
-                        $"Round {_roundIndex}: order check failed — {orderError}");
+                        $"Round {_roundIndex}: tree check failed — {treeError}");
                 }
 
                 if (_env.Persistent.MessageStore is not { } store)
                     return;
 
                 var storedCount = store.GetMessageCount(_chat.Guid);
-                if (storedCount != _chat.Messages.Count)
+                if (storedCount != _chat.TotalMessageCount)
                 {
                     _manager._logger.LogWarning(
-                        "[GenerationManagerV2] Round {Round}: chat has {InMemory} message(s) but store has {Stored}. " +
-                        "A post-generation node probably modified Chat.Messages without calling SaveMessage.",
-                        _roundIndex, _chat.Messages.Count, storedCount);
+                        "[GenerationManagerV2] Round {Round}: chat has {InMemory} node(s) but store has {Stored}. " +
+                        "A post-generation node probably modified the tree without calling SaveMessage.",
+                        _roundIndex, _chat.TotalMessageCount, storedCount);
                     _manager._debugOutput.Write("GenerationManagerV2", "PostGeneration",
-                        $"Round {_roundIndex}: message count mismatch — memory {_chat.Messages.Count}, store {storedCount}.");
+                        $"Round {_roundIndex}: message count mismatch — memory {_chat.TotalMessageCount}, store {storedCount}.");
                 }
             }
 

@@ -118,7 +118,7 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         {
             for (var i = messages.Count - 1; i >= 0; i--)
             {
-                var content = messages[i].CurrentVersion?.Content;
+                var content = messages[i].Content;
                 if (!string.IsNullOrWhiteSpace(content))
                     return Truncate(content.Replace('\n', ' ').Trim(), 120);
             }

@@ -1,10 +1,9 @@
-using SharperLLM.Util;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Newtonsoft.Json;
+using SharperLLM.API;
+using SharperLLM.Util;
 
 namespace ShimmerChatLib
 {
@@ -39,90 +38,54 @@ namespace ShimmerChatLib
         ToolCall
     }
 
-	public class Message
-	{
+    /// <summary>
+    /// 对话树中的一个完整消息节点。Message 自身承载全部消息状态（内容、工具调用、图片附件、
+    /// 元数据、生成状态）；节点之间以父子关系组成树，同一父节点下的有序子节点是同一位置的
+    /// 不同分支。不再存在独立的 Version 对象或全局 Order。
+    /// </summary>
+    [JsonConverter(typeof(MessageJsonConverter))]
+    public class Message
+    {
         public Guid Id { get; set; } = Guid.NewGuid();
 
-        [JsonProperty]
-        private List<ChatMessage> _versions = new List<ChatMessage>();
-        
-        [JsonProperty]
-        private int _currentVersionIndex = 0;
-        
-        // 为了兼容旧版本，保留原始message属性的访问方式
-        [JsonIgnore]
-        public ChatMessage message
+        /// <summary>父节点 Id；根节点为 null。</summary>
+        public Guid? ParentId { get; set; }
+
+        /// <summary>有序子节点 Id。子节点是同一位置的不同分支，不是顺序后续消息。</summary>
+        public List<Guid> Children { get; set; } = new();
+
+        /// <summary>当前选中的子节点。Children 非空时指向其中一个子节点。</summary>
+        public Guid? ActiveChildId { get; set; }
+
+        public string Content
         {
-            get => CurrentVersion;
+            get => _content;
             set
             {
-                // 如果是首次设置，添加到版本列表
-                if (_versions.Count == 0)
-                {
-                    _versions.Add(value);
-                    _currentVersionIndex = 0;
-                }
-                else
-                {
-                    // 替换当前版本
-                    string oldContent = CurrentVersion?.Content ?? string.Empty;
-                    _versions[_currentVersionIndex] = value;
+                var next = value ?? string.Empty;
+                if (string.Equals(_content, next, StringComparison.Ordinal))
+                    return;
+                _content = next;
+                ContentChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        private string _content = string.Empty;
 
-                    // 如果内容发生变化，触发事件
-                    if (oldContent != value?.Content && ContentChanged != null)
-                    {
-                        ContentChanged(this, EventArgs.Empty);
-                    }
-                }
-            }
-        }
-        
-        // 版本管理相关属性
-        [JsonIgnore]
-        public IReadOnlyList<ChatMessage> Versions => _versions.AsReadOnly();
-
-        [JsonIgnore]
-        public int CurrentVersionIndex
-        {
-            get => _currentVersionIndex;
-            set
-            {
-                if (_versions != null && _versions.Count > 0 && value >= 0 && value < _versions.Count)
-                {
-                    _currentVersionIndex = value;
-                    if (VersionChanged != null)
-                    {
-                        VersionChanged(this, EventArgs.Empty);
-                    }
-                }
-            }
-        }
-        
-        [JsonIgnore]
-        public ChatMessage CurrentVersion 
-        { 
-            get 
-            { 
-                if (_versions.Count == 0) return null;
-                return _versions[_currentVersionIndex]; 
-            }
-        }
-        
-        public required DateTime timestamp { get; set; } // The timestamp of the message (仅用于展示，不参与排序)
-        public required string sender { get; set; } // The sender of the message
+        public string? Thinking { get; set; }
+        public string? ApiMessageId { get; set; }
+        public List<ToolCall>? ToolCalls { get; set; }
+        public Dictionary<string, object>? CustomProperties { get; set; }
+        public Dictionary<string, string>? ProviderData { get; set; }
+        public Dictionary<string, object>? GenerationMetadata { get; set; }
 
         /// <summary>
-        /// 会话内顺序号。由 <see cref="Chat"/> 分配，保证唯一且等于消息在 <see cref="Chat.Messages"/> 中的索引；
-        /// -1 表示尚未分配（2.2 之前写入的老数据）。
-        /// 持久化后 store 按此字段排序，<see cref="timestamp"/> 不再承担排序职责。
-        /// </summary>
-        public long Order { get; set; } = -1;
-
-        /// <summary>
-        /// 消息携带的图像附件（与版本无关：重新生成、切换版本都保留）。
+        /// 消息携带的图像附件。节点拥有自己的附件列表；版本切换/分叉不会共享可变列表。
         /// 存储方式由 <c>IImageAttachmentService</c> 决定，可能是内联 Base64 或文件名引用。
         /// </summary>
-        public List<MessageImage>? Images { get; set; } = null;
+        public List<MessageImage>? Images { get; set; }
+
+        public required DateTime timestamp { get; set; } // The timestamp of the message (仅用于展示，不参与排序)
+        public required string sender { get; set; } // The sender of the message
 
         private Dictionary<string, object> _metadata = new();
 
@@ -135,9 +98,10 @@ namespace ShimmerChatLib
             get => _metadata;
             set => _metadata = value ?? new Dictionary<string, object>();
         }
-        
+
         // 生成状态属性（替代原来的 IsStreaming）
         private MessageGenerationState _generationState = MessageGenerationState.Completed;
+        [JsonIgnore]
         public MessageGenerationState GenerationState
         {
             get => _generationState;
@@ -148,10 +112,7 @@ namespace ShimmerChatLib
                 // 避免历史消息或后处理阶段残留上一次的动画目标。
                 if (value != MessageGenerationState.Generating)
                     GenerationTarget = MessageGenerationTarget.None;
-                if (GenerationStateChanged != null)
-                {
-                    GenerationStateChanged(this, EventArgs.Empty);
-                }
+                GenerationStateChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -169,14 +130,10 @@ namespace ShimmerChatLib
             get => _generationState == MessageGenerationState.Generating || _generationState == MessageGenerationState.Regenerating || _generationState == MessageGenerationState.PostProcessing;
             set
             {
-                // 设置时转换为新状态
                 if (value)
                 {
-                    // 如果原来是 Completed，设为 Generating；否则保持 Regenerating
                     if (_generationState == MessageGenerationState.Completed)
-                    {
                         GenerationState = MessageGenerationState.Generating;
-                    }
                 }
                 else
                 {
@@ -202,61 +159,12 @@ namespace ShimmerChatLib
         /// </summary>
         [JsonIgnore]
         public bool IsContinuation { get; set; } = false;
-        
-        // 添加版本管理方法
-        public void AddVersion(ChatMessage newVersion)
-        {
-            _versions.Add(newVersion);
-            _currentVersionIndex = _versions.Count - 1; // 切换到新版本
-            
-            if (VersionChanged != null)
-            {
-                VersionChanged(this, EventArgs.Empty);
-            }
-        }
-        
-        public void SwitchToVersion(int index)
-        {
-            if (index >= 0 && index < _versions.Count)
-            {
-                _currentVersionIndex = index;
-                
-                if (VersionChanged != null)
-                {
-                    VersionChanged(this, EventArgs.Empty);
-                }
-            }
-        }
-        
-        public void RemoveVersion(int index)
-        {
-            if (_versions.Count <= 1) return; // 至少保留一个版本
-            
-            if (index >= 0 && index < _versions.Count)
-            {
-                _versions.RemoveAt(index);
-                
-                // 如果删除的是当前版本或之前的版本，调整索引
-                if (index <= _currentVersionIndex)
-                {
-                    _currentVersionIndex = Math.Max(0, _currentVersionIndex - 1);
-                }
-                
-                if (VersionChanged != null)
-                {
-                    VersionChanged(this, EventArgs.Empty);
-                }
-            }
-        }
-        
-        [JsonIgnore]
-        public bool HasMultipleVersions => _versions.Count > 1;
-        
+
         // 内容变化事件
-        public event EventHandler ContentChanged;
+        public event EventHandler? ContentChanged;
 
         // 生成状态变化事件（替代 StreamingStateChanged）
-        public event EventHandler GenerationStateChanged;
+        public event EventHandler? GenerationStateChanged;
 
         // 为了向后兼容，保留 StreamingStateChanged 事件
         public event EventHandler StreamingStateChanged
@@ -265,25 +173,94 @@ namespace ShimmerChatLib
             remove => GenerationStateChanged -= value;
         }
 
-        // 版本变化事件
-        public event EventHandler VersionChanged;
-        
-        // 反序列化兼容性处理 - 构造函数
-        [JsonConstructor]
-        public Message()
+        /// <summary>把节点内容复制为请求侧的 ChatMessage。</summary>
+        public ChatMessage ToChatMessage(IEnumerable<ChatImage>? images = null)
         {
-            // 确保在反序列化时初始化列表
-            if (_versions == null)
+            return new ChatMessage
             {
-                _versions = new List<ChatMessage>();
-            }
-            
-            // 如果版本列表为空，说明可能是从旧格式反序列化的，需要特殊处理
-            if (_versions.Count == 0)
+                Content = Content,
+                thinking = Thinking,
+                id = ApiMessageId,
+                toolCalls = CloneToolCalls(ToolCalls),
+                Images = images?.Select(image => (ChatImage)image.Clone()).ToList(),
+                CustomProperties = CustomProperties == null ? null : new Dictionary<string, object>(CustomProperties),
+                ProviderData = ProviderData == null ? null : new Dictionary<string, string>(ProviderData),
+                GenerationMetadata = GenerationMetadata == null ? null : new Dictionary<string, object>(GenerationMetadata)
+            };
+        }
+
+        /// <summary>把请求侧 ChatMessage 的字段复制进节点；图片附件默认不覆盖节点已有附件。</summary>
+        public void ApplyChatMessage(ChatMessage message, bool replaceImages = false)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            Content = message.Content ?? string.Empty;
+            Thinking = message.thinking;
+            ApiMessageId = message.id;
+            ToolCalls = CloneToolCalls(message.toolCalls);
+            CustomProperties = message.CustomProperties == null ? null : new Dictionary<string, object>(message.CustomProperties);
+            ProviderData = message.ProviderData == null ? null : new Dictionary<string, string>(message.ProviderData);
+            GenerationMetadata = message.GenerationMetadata == null ? null : new Dictionary<string, object>(message.GenerationMetadata);
+            if (replaceImages)
             {
-                // 对于旧格式，我们会将message属性的内容作为初始版本
-                // 这个逻辑会在对象完全反序列化后处理
+                Images = message.Images is { Count: > 0 }
+                    ? message.Images.Select(image => MessageImage.FromBase64(image.Base64, image.MimeType)).ToList()
+                    : null;
             }
         }
-	}
+
+        /// <summary>复制节点的完整消息状态（不复制父子关系），用于虚拟会话等隔离副本。</summary>
+        public Message CloneNode(bool preserveId = true)
+        {
+            return new Message
+            {
+                Id = preserveId ? Id : Guid.NewGuid(),
+                sender = sender,
+                timestamp = timestamp,
+                Content = Content,
+                Thinking = Thinking,
+                ApiMessageId = ApiMessageId,
+                ToolCalls = CloneToolCalls(ToolCalls),
+                Images = Images?.Select(image => new MessageImage
+                {
+                    MimeType = image.MimeType,
+                    Base64 = image.Base64,
+                    FileName = image.FileName
+                }).ToList(),
+                CustomProperties = CustomProperties == null ? null : new Dictionary<string, object>(CustomProperties),
+                ProviderData = ProviderData == null ? null : new Dictionary<string, string>(ProviderData),
+                GenerationMetadata = GenerationMetadata == null ? null : new Dictionary<string, object>(GenerationMetadata),
+                Metadata = new Dictionary<string, object>(Metadata),
+                GenerationState = GenerationState
+            };
+        }
+
+        private static List<ToolCall>? CloneToolCalls(List<ToolCall>? calls)
+            => calls?.Select(call => new ToolCall
+            {
+                name = call.name,
+                id = call.id,
+                arguments = call.arguments,
+                index = call.index
+            }).ToList();
+
+        // ---- 旧数据迁移辅助字段：只用于读取旧 JSON，不参与新格式序列化 ----
+        [JsonIgnore]
+        internal List<ChatMessage>? LegacyVersions { get; set; }
+
+        [JsonIgnore]
+        internal int LegacyCurrentVersionIndex { get; set; }
+
+        [JsonIgnore]
+        internal long LegacyOrder { get; set; } = -1;
+
+        [JsonIgnore]
+        internal bool IsLegacyFormat => LegacyVersions != null || LegacyOrder >= 0;
+
+        internal void ClearLegacyFormat()
+        {
+            LegacyVersions = null;
+            LegacyCurrentVersionIndex = 0;
+            LegacyOrder = -1;
+        }
+    }
 }

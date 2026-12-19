@@ -115,7 +115,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PreGeneration
                     _ => PromptBuilder.From.system
                 };
 
-                var segmentMessage = msg.message;
+                var segmentMessage = msg.ToChatMessage();
 
                 if (msg.Images is { Count: > 0 })
                 {

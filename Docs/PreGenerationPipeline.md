@@ -191,7 +191,7 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
 
 ### 加载聊天历史 `AppendChatMessagesNode`
 
-从 `PersistentEnv.Chat.Messages` 实时读取对话消息追加到 Fragments（执行期间对 `chat.Messages` 的修改立即可见），同时是**图像附件的解析点**与**工具调用完整性**的唯一检查点（悬空的 assistant 工具调用默认注入占位 tool_result 并留痕，`FailFast` 改为直接失败，错误码 `PARSE_ERROR`）。
+从 `PersistentEnv.Chat.Messages`（当前活动路径）实时读取对话消息追加到 Fragments（执行期间对活动路径的修改立即可见），同时是**图像附件的解析点**与**工具调用完整性**的唯一检查点（悬空的 assistant 工具调用默认注入占位 tool_result 并留痕，`FailFast` 改为直接失败，错误码 `PARSE_ERROR`）。
 
 每个片段还会转发来源消息的持久化 Metadata 与来源标识：
 `Metadata["message_id"]`、`Metadata["message_order"]`、`Metadata["message_metadata"]`。
@@ -283,7 +283,7 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
   不进入该面板（它们的工作状态属于本轮生成，由宿主生成管理器展示）。
 - **刷新语义**：手动「刷新」同时重读索引与当前打开的会话记录。自动刷新（默认开启，1s，可选
   1/2/5/10/30 秒）每周期重读索引与实时快照；只有索引条目变化、实时阶段/耗时/心跳变化时才重新渲染。
-  会话 Markdown 按「消息 Id + 版本 + 文本」缓存，1 Hz 的实时刷新不会重复解析整段记录。
+  会话 Markdown 按「消息 Id + 文本」缓存，1 Hz 的实时刷新不会重复解析整段记录。
   详情读取失败也记录快照，不会每个周期重复报错；自动刷新在模态确认框打开时暂停，
   出错时停止循环并在面板顶部显式告警。筛选、折叠、分页与自动刷新开关都只存在于内存，离开面板即重置。
 - **作用域开关**（`SubAgentToolNode` 属性，默认都继承父级）：

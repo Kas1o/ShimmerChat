@@ -4,7 +4,7 @@ namespace ShimmerChatLib.Compaction
     public sealed record CompactAnchor(int Index, Message Message, CompactData Data);
 
     /// <summary>
-    /// 从会话消息中定位 compact 锚点并验证其哈希。
+    /// 从会话活动路径中定位 compact 锚点并验证其哈希。
     /// 锚点语义：锚点之前的所有消息被压缩，锚点自身的正文不参与回放，只使用
     /// <see cref="CompactAnchor.Data"/> 中的 compact 文本。
     /// </summary>

@@ -87,8 +87,8 @@ public class PostToolCallNodeTests : PostNodeTestBase
 
         TestChat.Messages.Should().ContainSingle();
         TestChat.Messages[0].sender.Should().Be(Sender.ToolResult);
-        TestChat.Messages[0].CurrentVersion!.Content.Should().Be("echoed");
-        TestChat.Messages[0].CurrentVersion!.id.Should().Be("call-1");
+        TestChat.Messages[0].Content.Should().Be("echoed");
+        TestChat.Messages[0].ApiMessageId.Should().Be("call-1");
 
         StoreMock.Verify(s => s.InsertMessage(TestChat.Guid, It.IsAny<Message>()), Times.Once);
     }
@@ -103,8 +103,8 @@ public class PostToolCallNodeTests : PostNodeTestBase
 
         await node.ExecuteAsync(ctx);
 
-        TestChat.Messages.Select(m => m.CurrentVersion!.Content).Should().Equal("a-result", "b-result");
-        TestChat.ValidateOrder().Should().BeNull();
+        TestChat.Messages.Select(m => m.Content).Should().Equal("a-result", "b-result");
+        TestChat.ValidateTree().Should().BeNull();
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public class PostToolCallNodeTests : PostNodeTestBase
 
         result.Success.Should().BeTrue();
         TestChat.Messages.Should().ContainSingle();
-        TestChat.Messages[0].CurrentVersion!.Content.Should().Contain("not found");
+        TestChat.Messages[0].Content.Should().Contain("not found");
         ctx.Env.LoopDirective.Should().Be(PostLoopDirective.Continue);
     }
 
@@ -185,7 +185,7 @@ public class PostToolCallNodeTests : PostNodeTestBase
         var result = await node.ExecuteAsync(ctx);
 
         result.Success.Should().BeTrue();
-        TestChat.Messages[0].CurrentVersion!.Content.Should().Contain("kaboom");
+        TestChat.Messages[0].Content.Should().Contain("kaboom");
         DebugOutputMock.Verify(d => d.Write("PostToolCallNode", "ToolCall",
             It.Is<string>(s => s.Contains("kaboom"))), Times.Once);
     }
@@ -234,7 +234,7 @@ public class PostMessageNodeTests : PostNodeTestBase
         result.Success.Should().BeTrue();
         TestChat.Messages.Should().ContainSingle();
         TestChat.Messages[0].sender.Should().Be(Sender.User);
-        TestChat.Messages[0].CurrentVersion!.Content.Should().Be("remember this");
+        TestChat.Messages[0].Content.Should().Be("remember this");
         StoreMock.Verify(s => s.InsertMessage(TestChat.Guid, It.IsAny<Message>()), Times.Once);
     }
 
@@ -332,20 +332,21 @@ public class PostIfNodeTests : PostNodeTestBase
 public class PostChatTests : PostNodeTestBase
 {
     [Fact]
-    public void Append_AssignsSequentialOrderAndPersists()
+    public void Append_LinksMessagesAsChainAndPersists()
     {
         var ctx = CreateContext(new ChatMessage { Content = "x" });
 
         PostChat.Append(ctx.Env, new ChatMessage { Content = "a" }, Sender.User);
         PostChat.Append(ctx.Env, new ChatMessage { Content = "b" }, Sender.User);
 
-        TestChat.Messages.Select(m => m.Order).Should().Equal(0, 1);
-        TestChat.ValidateOrder().Should().BeNull();
+        TestChat.Messages[0].Children.Should().Equal(TestChat.Messages[1].Id);
+        TestChat.Messages[1].ParentId.Should().Be(TestChat.Messages[0].Id);
+        TestChat.ValidateTree().Should().BeNull();
         StoreMock.Verify(s => s.InsertMessage(TestChat.Guid, It.IsAny<Message>()), Times.Exactly(2));
     }
 
     [Fact]
-    public void InsertAfter_KeepsPositionAndReordersStore()
+    public void InsertAfter_KeepsPositionAndWrapsFollowingNode()
     {
         var ctx = CreateContext(new ChatMessage { Content = "x" });
         var first = PostChat.Append(ctx.Env, new ChatMessage { Content = "first" }, Sender.User);
@@ -353,10 +354,12 @@ public class PostChatTests : PostNodeTestBase
 
         var middle = PostChat.InsertAfter(ctx.Env, first, new ChatMessage { Content = "middle" }, Sender.AI);
 
-        TestChat.Messages.Select(m => m.CurrentVersion!.Content).Should().Equal("first", "middle", "third");
-        TestChat.Messages.Select(m => m.Order).Should().Equal(0, 1, 2);
-        middle.Order.Should().Be(1);
-        third.Order.Should().Be(2);
+        TestChat.Messages.Select(m => m.Content).Should().Equal("first", "middle", "third");
+        first.Children.Should().Equal(middle.Id);
+        middle.Children.Should().Equal(third.Id);
+        middle.ParentId.Should().Be(first.Id);
+        third.ParentId.Should().Be(middle.Id);
+        TestChat.ValidateTree().Should().BeNull();
 
         // 顺序由重排保证，不依赖 timestamp
         StoreMock.Verify(s => s.DeleteAllMessages(TestChat.Guid), Times.Once);
@@ -366,7 +369,7 @@ public class PostChatTests : PostNodeTestBase
     public void InsertAfter_UnknownAnchor_Throws()
     {
         var ctx = CreateContext(new ChatMessage { Content = "x" });
-        var orphan = new Message { sender = Sender.User, timestamp = DateTime.Now, message = new ChatMessage { Content = "o" } };
+        var orphan = new Message { sender = Sender.User, timestamp = DateTime.Now, Content = "o" };
 
         var act = () => PostChat.InsertAfter(ctx.Env, orphan, new ChatMessage { Content = "x" }, Sender.User);
 
@@ -395,7 +398,7 @@ public class PostChatTests : PostNodeTestBase
 
         PostChat.Replace(ctx.Env, msg, new ChatMessage { Content = "after" });
 
-        msg.CurrentVersion!.Content.Should().Be("after");
+        msg.Content.Should().Be("after");
         StoreMock.Verify(s => s.UpdateMessage(TestChat.Guid, msg), Times.Once);
     }
 

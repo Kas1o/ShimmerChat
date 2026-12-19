@@ -5,7 +5,7 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
 {
     /// <summary>
     /// 会话消息与管线消息之间的映射。
-    /// 会话内部复用 <see cref="Message"/> 存储（sender / timestamp / 多版本齐全），
+    /// 会话内部复用 <see cref="Message"/> 存储（sender / timestamp / 完整消息状态齐全），
     /// 只有落盘时才需要把 <see cref="ChatMessage"/> + <see cref="PromptBuilder.From"/> 包成 Message。
     /// </summary>
     public static class SubAgentSessionMessages
@@ -13,12 +13,13 @@ namespace ShimmerChatBuiltin.SubAgent.Sessions
         /// <summary>把一次管线消息包装成可持久化的 <see cref="Message"/>（深拷贝，避免与管线状态共享引用）。</summary>
         public static Message FromPrompt(ChatMessage message, PromptBuilder.From from, DateTime? timestamp = null)
         {
-            return new Message
+            var node = new Message
             {
-                message = SubAgentPromptContext.CloneChatMessage(message),
                 sender = ToSender(from),
                 timestamp = timestamp ?? DateTime.Now
             };
+            node.ApplyChatMessage(SubAgentPromptContext.CloneChatMessage(message), replaceImages: true);
+            return node;
         }
 
         public static Message FromPrompt((ChatMessage Message, PromptBuilder.From From) appended, DateTime? timestamp = null)

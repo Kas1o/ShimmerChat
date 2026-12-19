@@ -44,8 +44,7 @@ public abstract class MessageStoreMetadataTestBase : IDisposable
         {
             sender = Sender.System,
             timestamp = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            Order = 0,
-            message = new SharperLLM.Util.ChatMessage { Content = "handoff" }
+            Content = "handoff"
         };
         CompactMetadata.Write(message, new CompactData
         {
@@ -76,8 +75,7 @@ public abstract class MessageStoreMetadataTestBase : IDisposable
         {
             sender = Sender.AI,
             timestamp = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            Order = 0,
-            message = new SharperLLM.Util.ChatMessage { Content = "reply" }
+            Content = "reply"
         };
         store.InsertMessage(chatGuid, message);
 

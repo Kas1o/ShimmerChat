@@ -52,8 +52,8 @@ public class PostToolCallV3Tests : PostNodeTestBase
 
         var written = TestChat.Messages.Should().ContainSingle().Subject;
         written.sender.Should().Be(Sender.ToolResult);
-        written.message.Content.Should().Be("""{"status":"answered"}""");
-        written.message.id.Should().Be("call-7");
+        written.Content.Should().Be("""{"status":"answered"}""");
+        written.ApiMessageId.Should().Be("call-7");
 
         // 参数与轮次被原样传给工具
         tool.LastContext!.ArgumentsJson.Should().Be("""{"question":"Q"}""");
@@ -127,8 +127,8 @@ public class PostToolCallV3Tests : PostNodeTestBase
         ctx.Env.LoopDirective.Should().Be(PostLoopDirective.Continue);
 
         var written = TestChat.Messages.Should().ContainSingle().Subject;
-        written.message.Content.Should().Contain("[Tool error]");
-        written.message.Content.Should().Contain(ToolErrorCodes.InvalidArguments);
+        written.Content.Should().Contain("[Tool error]");
+        written.Content.Should().Contain(ToolErrorCodes.InvalidArguments);
     }
 
     [Fact]

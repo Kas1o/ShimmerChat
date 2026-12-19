@@ -640,11 +640,13 @@ if (PanelContext is LiveAgentPanelContext live)
 
 | 成员 | 说明 |
 |------|------|
-| `Chat` / `Agent` / `Messages` | 与宿主同一实例的活对象，读写即时可见 |
+| `Chat` / `Agent` / `Messages` | 与宿主同一实例的活对象；`Messages` 是当前活动路径，完整树用 `Chat.AllMessages` |
+| `GetSiblingMessages` / `GetSiblingIndex` | 同父分支组与当前消息在其中的位置（分支导航） |
+| `SelectBranchAsync(message)` | 切换到指定同级分支，重建活动路径并持久化 |
 | `IsGenerating()` / `GenerationPhase()` | 生成状态（每次读取取宿主实时值） |
 | `SendAsync(text)` / `SendWithImagesAsync(text, images)` | 发送消息（启动生成）；带图版本接收已持久化的 `MessageImage` 附件列表，文本可为空 |
 | `StopGenerationAsync()` | 停止生成 |
-| `DeleteMessageAsync` / `DeleteMessagesFromAsync` | 删除单条 / 从此处删除后续消息 |
+| `DeleteMessageAsync` / `DeleteMessagesFromAsync` | 删除单条并提升子节点 / 删除该节点及全部后代分支（Shift+删除） |
 | `DeleteMessagesAsync` | 可选：整块删除一组消息（聚合回合）；未提供时界面逐条调用 `DeleteMessageAsync` 回退 |
 | `RegenerateFromAsync` / `ContinueFromAsync` | 重新生成 / 续写 |
 | `RenameAsync(name)` | 重命名当前对话并持久化；名称去除首尾空白后为空时返回 `false`（原标题不变），由界面提示用户 |

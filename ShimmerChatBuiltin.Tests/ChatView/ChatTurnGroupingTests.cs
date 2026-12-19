@@ -15,28 +15,26 @@ public class ChatTurnGroupingTests
     {
         sender = Sender.User,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content }
+        Content = content
     };
 
     private static Message Assistant(string content = "", string? thinking = null, params (string id, string name)[] toolCalls) => new()
     {
         sender = Sender.AI,
         timestamp = DateTime.Now,
-        message = new ChatMessage
-        {
-            Content = content,
-            thinking = thinking,
-            toolCalls = toolCalls.Length == 0
-                ? null
-                : toolCalls.Select(tc => new ToolCall { id = tc.id, name = tc.name, arguments = "{}" }).ToList()
-        }
+        Content = content,
+        Thinking = thinking,
+        ToolCalls = toolCalls.Length == 0
+            ? null
+            : toolCalls.Select(tc => new ToolCall { id = tc.id, name = tc.name, arguments = "{}" }).ToList()
     };
 
     private static Message ToolResult(string content, string id) => new()
     {
         sender = Sender.ToolResult,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content, id = id }
+        Content = content,
+        ApiMessageId = id
     };
 
     private static ChatDisplayUnit SingleTurn(IReadOnlyList<Message> messages)
@@ -103,15 +101,15 @@ public class ChatTurnGroupingTests
         turn.Blocks.Should().HaveCount(3);
 
         // mes1 的正文单独成块
-        AsText(turn.Blocks[0]).Assistant.CurrentVersion!.Content.Should().Be("let me check");
+        AsText(turn.Blocks[0]).Assistant.Content.Should().Be("let me check");
 
         // mes1 的工具调用被剥离出来，与 mes3 的调用合并进下方同一块活动
         var activity = AsActivity(turn.Blocks[1]);
         activity.Interactions.Should().HaveCount(2);
         activity.ToolCount.Should().Be(2);
-        activity.Interactions[0].Assistant!.CurrentVersion!.Content.Should().Be("let me check");
+        activity.Interactions[0].Assistant!.Content.Should().Be("let me check");
         activity.Interactions[0].ToolResults.Single().ToolName.Should().Be("read_file");
-        activity.Interactions[1].Assistant!.CurrentVersion!.Content.Should().Be("");
+        activity.Interactions[1].Assistant!.Content.Should().Be("");
         activity.Interactions[1].ToolResults.Single().ToolName.Should().Be("grep");
 
         // 正文已单独成块的消息，其交互里只能渲染工具调用（否则正文会渲染两遍）
@@ -120,7 +118,7 @@ public class ChatTurnGroupingTests
         activity.Interactions[1].AssistantTextSeparated.Should().BeFalse();
 
         // 最终回答仍然是正文块
-        AsText(turn.Blocks[2]).Assistant.CurrentVersion!.Content.Should().Be("here is the answer");
+        AsText(turn.Blocks[2]).Assistant.Content.Should().Be("here is the answer");
     }
 
     [Fact]

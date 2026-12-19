@@ -24,17 +24,17 @@
 			{
 				<span class="chat-msg-sender">
 					<span class="chat-msg-sender-name">@sender</span>
-					@if (message.HasMultipleVersions)
+					@if (HasSiblingBranches)
 					{
-						<span class="chat-msg-ver">@(message.CurrentVersionIndex + 1)/@message.Versions.Count</span>
+						<span class="chat-msg-ver">@(SiblingIndex + 1)/@Siblings.Count</span>
 						<button type="button" class="chat-msg-act chat-msg-ver-btn"
 							data-tip="@Loc["chatview.action.prev_version"]" aria-label="@Loc["chatview.action.prev_version"]"
-							@onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">
+							@onclick="SelectPreviousBranchAsync" disabled="@(!CanSelectPreviousBranch)">
 							<i class="bi bi-chevron-left" aria-hidden="true"></i>
 						</button>
 						<button type="button" class="chat-msg-act chat-msg-ver-btn"
 							data-tip="@Loc["chatview.action.next_version"]" aria-label="@Loc["chatview.action.next_version"]"
-							@onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">
+							@onclick="SelectNextBranchAsync" disabled="@(!CanSelectNextBranch)">
 							<i class="bi bi-chevron-right" aria-hidden="true"></i>
 						</button>
 					}
@@ -43,17 +43,17 @@
 			@if (ShowActions)
 			{
 				<span class="chat-msg-actions">
-					@if (!ShowSender && message.HasMultipleVersions)
+					@if (!ShowSender && HasSiblingBranches)
 					{
-						<span class="chat-msg-ver">@(message.CurrentVersionIndex + 1)/@message.Versions.Count</span>
+						<span class="chat-msg-ver">@(SiblingIndex + 1)/@Siblings.Count</span>
 						<button type="button" class="chat-msg-act chat-msg-ver-btn"
 							data-tip="@Loc["chatview.action.prev_version"]" aria-label="@Loc["chatview.action.prev_version"]"
-							@onclick="() => NavigateToPreviousVersion()" disabled="@(message.CurrentVersionIndex <= 0)">
+							@onclick="SelectPreviousBranchAsync" disabled="@(!CanSelectPreviousBranch)">
 							<i class="bi bi-chevron-left" aria-hidden="true"></i>
 						</button>
 						<button type="button" class="chat-msg-act chat-msg-ver-btn"
 							data-tip="@Loc["chatview.action.next_version"]" aria-label="@Loc["chatview.action.next_version"]"
-							@onclick="() => NavigateToNextVersion()" disabled="@(message.CurrentVersionIndex >= message.Versions.Count - 1)">
+							@onclick="SelectNextBranchAsync" disabled="@(!CanSelectNextBranch)">
 							<i class="bi bi-chevron-right" aria-hidden="true"></i>
 						</button>
 					}
@@ -112,7 +112,7 @@
 	}
 	else
 	{
-		@if (!string.IsNullOrEmpty(CurrentMessageContent?.thinking))
+		@if (!string.IsNullOrEmpty(message.Thinking))
 		{
 			<details class="@ThinkingClass" open="@(!_thinkingCollapsed)">
 				<summary>
@@ -164,7 +164,7 @@
 		}
 	}
 
-	@if (ShowToolCalls && CurrentMessageContent?.toolCalls is { Count: > 0 })
+	@if (ShowToolCalls && message.ToolCalls is { Count: > 0 })
 	{
 		<ToolCallDetails message="message" />
 	}
@@ -214,10 +214,15 @@
 
 	private Message? _subscribedMessage;
 
-	private ChatMessage CurrentMessageContent => message.CurrentVersion;
-	private string stringContent => CurrentMessageContent?.Content ?? string.Empty;
+	private string stringContent => message.Content;
 
-	/// <summary>消息携带的图像附件（无图像时为空）。附件与版本无关，切换版本不影响显示。</summary>
+	private IReadOnlyList<Message> Siblings => Context.GetSiblingMessages(message);
+	private int SiblingIndex => Context.GetSiblingIndex(message);
+	private bool HasSiblingBranches => Siblings.Count > 1;
+	private bool CanSelectPreviousBranch => !Context.IsGenerating() && SiblingIndex > 0;
+	private bool CanSelectNextBranch => !Context.IsGenerating() && SiblingIndex >= 0 && SiblingIndex < Siblings.Count - 1;
+
+	/// <summary>消息携带的图像附件（无图像时为空）。</summary>
 	private IReadOnlyList<MessageImage> CurrentImages =>
 		(IReadOnlyList<MessageImage>?)message.Images ?? Array.Empty<MessageImage>();
 
@@ -232,7 +237,7 @@
 
 	private MarkupString DisplayThinking =>
 		MessageDisplayService.Render(
-			CurrentMessageContent?.thinking ?? string.Empty,
+			message.Thinking ?? string.Empty,
 			Context.Chat,
 			Context.Agent,
 			allowCacheWrites: !message.IsStreaming,
@@ -315,10 +320,8 @@
 		_subscribedMessage = message;
 		message.ContentChanged -= HandleContentChanged;
 		message.StreamingStateChanged -= HandleStreamingStateChanged;
-		message.VersionChanged -= HandleVersionChanged;
 		message.ContentChanged += HandleContentChanged;
 		message.StreamingStateChanged += HandleStreamingStateChanged;
-		message.VersionChanged += HandleVersionChanged;
 	}
 
 	private void UnsubscribeFromMessageEvents()
@@ -327,18 +330,24 @@
 
 		_subscribedMessage.ContentChanged -= HandleContentChanged;
 		_subscribedMessage.StreamingStateChanged -= HandleStreamingStateChanged;
-		_subscribedMessage.VersionChanged -= HandleVersionChanged;
 		_subscribedMessage = null;
 	}
 
 	private void HandleContentChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
 	private void HandleStreamingStateChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
-	private void HandleVersionChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
-
 	public void Dispose() => UnsubscribeFromMessageEvents();
 
-	private void NavigateToPreviousVersion() { if (message.CurrentVersionIndex > 0) { message.CurrentVersionIndex--; Context.MarkDirty(); } }
-	private void NavigateToNextVersion() { if (message.CurrentVersionIndex < message.Versions.Count - 1) { message.CurrentVersionIndex++; Context.MarkDirty(); } }
+	private async Task SelectPreviousBranchAsync() => await SelectBranchByOffsetAsync(-1);
+	private async Task SelectNextBranchAsync() => await SelectBranchByOffsetAsync(1);
+	private async Task SelectBranchByOffsetAsync(int delta)
+	{
+		if (Context.IsGenerating()) return;
+		var siblings = Context.GetSiblingMessages(message);
+		var index = Context.GetSiblingIndex(message);
+		var targetIndex = index + delta;
+		if (index < 0 || targetIndex < 0 || targetIndex >= siblings.Count) return;
+		await Context.SelectBranchAsync(siblings[targetIndex]);
+	}
 
 	private async Task DeleteThisMessage() => await Context.DeleteMessageAsync(message);
 	private async Task OnDeleteClick(MouseEventArgs e)
@@ -385,12 +394,12 @@
 	private void EnterEditMode()
 	{
 		if (isEditMode || message.IsStreaming) { CancelEdit(); return; }
-		isEditMode = true; editContent = stringContent; editThinking = CurrentMessageContent?.thinking ?? string.Empty;
+		isEditMode = true; editContent = stringContent; editThinking = message.Thinking ?? string.Empty;
 	}
 
 	private void SaveEdit()
 	{
-		if (CurrentMessageContent != null) { CurrentMessageContent.Content = editContent; CurrentMessageContent.thinking = editThinking; }
+		message.Content = editContent; message.Thinking = editThinking;
 		isEditMode = false; Context.Chat.SaveMessage(MessageStore, message); Context.MarkDirty();
 	}
 

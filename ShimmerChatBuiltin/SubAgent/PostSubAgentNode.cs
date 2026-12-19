@@ -101,19 +101,19 @@ namespace ShimmerChatBuiltin.SubAgent
                 // 传入完整上下文：将 PreFragments 映射为 Message 列表
                 foreach (var seg in context.Env.PreFragments)
                 {
-                    chatMessages.Add(new Message
+                    var node = new Message
                     {
-                        message = seg.Message,
                         sender = FragmentFromToSender(seg.From),
                         timestamp = DateTime.Now
-                    });
+                    };
+                    node.ApplyChatMessage(seg.Message, replaceImages: true);
+                    chatMessages.Add(node);
                 }
             }
 
             // 始终将当前 ResponseText 作为末尾用户消息追加
-            chatMessages.Add(new Message
+            var responseNode = new Message
             {
-                message = new ChatMessage { Content = context.Env.ResponseText },
                 sender = AIOutputAs switch
                 {
                     PromptBuilder.From.system => Sender.System,
@@ -123,9 +123,11 @@ namespace ShimmerChatBuiltin.SubAgent
                     var x => x.ToString()
                 },
                 timestamp = DateTime.Now
-            });
+            };
+            responseNode.ApplyChatMessage(new ChatMessage { Content = context.Env.ResponseText });
+            chatMessages.Add(responseNode);
 
-            persistent.Chat.Messages = new ObservableCollection<Message>(chatMessages);
+            persistent.Chat.SetLinearMessages(chatMessages);
 
             // 2. 执行 SubAgent 修饰器树
             try
@@ -172,12 +174,12 @@ namespace ShimmerChatBuiltin.SubAgent
                 var roundTools = tools;
                 postProcessor = async msg =>
                 {
-                    var beforeIds = new HashSet<Guid>(persistent.Chat.Messages.Select(m => m.Id));
+                    var beforeIds = new HashSet<Guid>(persistent.Chat.AllMessages.Select(m => m.Id));
                     try
                     {
                         var result = await mgr.ExecuteAsync(postAgent, msg, fragments, persistent,
                             new PostPipelineContext { Tools = roundTools }, ct);
-                        var appended = persistent.Chat.Messages
+                        var appended = persistent.Chat.AllMessages
                             .Where(m => !beforeIds.Contains(m.Id))
                             .ToList();
                         return new SubAgentPostRound
@@ -208,15 +210,18 @@ namespace ShimmerChatBuiltin.SubAgent
             {
                 var fullChatMessages = new List<Message>();
                 fullChatMessages.AddRange(chatMessages);  // 种子消息
-                fullChatMessages.AddRange(conversation.Select(a => new Message
+                foreach (var a in conversation)
                 {
-                    message = a.Item1,
-                    sender = FragmentFromToSender(a.Item2),
-                    timestamp = DateTime.Now
-                }));
+                    var node = new Message
+                    {
+                        sender = FragmentFromToSender(a.Item2),
+                        timestamp = DateTime.Now
+                    };
+                    node.ApplyChatMessage(a.Item1, replaceImages: true);
+                    fullChatMessages.Add(node);
+                }
 
-                persistent.Chat.Messages = new ObservableCollection<Message>(fullChatMessages);
-                persistent.Chat.NormalizeOrder();
+                persistent.Chat.SetLinearMessages(fullChatMessages);
                 var newEnv = new PreGenerationEnv(persistent);
                 var newCtx = new PreNodeExecutionContext(newEnv, context.CancellationToken);
                 await rootNode.ExecuteAsync(newCtx);

@@ -177,7 +177,7 @@ namespace ShimmerChatBuiltin.WebSearch
                 .LastOrDefault(m => string.Equals(m.sender, Sender.User, StringComparison.OrdinalIgnoreCase)
                                     && m.GenerationState != MessageGenerationState.Regenerating);
 
-            var content = message?.message?.Content;
+            var content = message?.Content;
             if (string.IsNullOrWhiteSpace(content))
                 return (null, loc["node_err.web_search_no_user_input"]);
 

@@ -19,7 +19,6 @@ public class ChatCreationServiceTests
         var store = new Mock<IMessageStoreService>();
         store.Setup(s => s.GetMessage(It.IsAny<Guid>(), It.IsAny<Guid>())).Returns((Message?)null);
         store.Setup(s => s.GetMessageCount(It.IsAny<Guid>())).Returns(0);
-        store.Setup(s => s.GetLastMessagePreview(It.IsAny<Guid>())).Returns((string?)null);
 
         var agent = Agent.Create("Test Agent", "intro", greeting, alternativeGreetings);
         agent.Save(kv);
@@ -50,23 +49,27 @@ public class ChatCreationServiceTests
     }
 
     [Fact]
-    public async Task CreateChat_AddsGreetingAndAlternativeGreetingsAsVersions()
+    public async Task CreateChat_AddsGreetingAndAlternativeGreetingsAsRootBranches()
     {
-        Message? inserted = null;
-        var (service, _, store, agent) = CreateSut("hello", ["hi", "hey"]);
+        var inserted = new List<Message>();
+        var (service, kv, store, agent) = CreateSut("hello", ["hi", "hey"]);
         store.Setup(s => s.InsertMessage(It.IsAny<Guid>(), It.IsAny<Message>()))
-            .Callback<Guid, Message>((_, message) => inserted = message);
+            .Callback<Guid, Message>((_, message) => inserted.Add(message));
         store.Setup(s => s.GetMessageCount(It.IsAny<Guid>())).Returns(1);
-        store.Setup(s => s.GetLastMessagePreview(It.IsAny<Guid>())).Returns("hello");
 
         var result = await service.CreateChatAsync(agent.Guid);
 
         result.Success.Should().BeTrue();
-        inserted.Should().NotBeNull();
-        inserted!.sender.Should().Be(Sender.AI);
-        inserted.CurrentVersion!.Content.Should().Be("hello");
-        inserted.Versions.Should().HaveCount(3);
-        inserted.Versions.Select(v => v.Content).Should().Equal("hello", "hi", "hey");
+        inserted.Should().HaveCount(3);
+        inserted.Select(m => m.Content).Should().Equal("hello", "hi", "hey");
+        inserted.Should().OnlyContain(m => m.sender == Sender.AI);
+        inserted[0].ParentId.Should().BeNull();
+        inserted[1].ParentId.Should().BeNull();
+        inserted[2].ParentId.Should().BeNull();
+
+        var chat = Chat.Load(result.ChatGuid, kv);
+        chat.RootMessageIds.Should().Equal(inserted.Select(m => m.Id));
+        chat.ActiveRootMessageId.Should().Be(inserted[0].Id);
     }
 
     [Fact]

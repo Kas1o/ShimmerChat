@@ -12,7 +12,6 @@ namespace ShimmerChatLib.Interface
         List<Message> GetMessages(Guid chatGuid, int skip, int take);
         int GetMessageCount(Guid chatGuid);
         void DeleteAllMessages(Guid chatGuid);
-        string? GetLastMessagePreview(Guid chatGuid);
         IEnumerable<Guid> GetAllChatGuids();
     }
 }

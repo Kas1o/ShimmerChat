@@ -16,12 +16,12 @@ public class ToolCallPairingTests
         {
             sender = Sender.AI,
             timestamp = DateTime.Now,
-            message = new ChatMessage { Content = "" }
+            Content = ""
         };
 
         if (ids.Length > 0)
         {
-            message.message.toolCalls = ids
+            message.ToolCalls = ids
                 .Select(id => new ToolCall { id = id, name = "tool", arguments = "{}" })
                 .ToList();
         }
@@ -33,14 +33,15 @@ public class ToolCallPairingTests
     {
         sender = Sender.ToolResult,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content, id = id }
+        Content = content,
+        ApiMessageId = id
     };
 
     private static Message User(string content) => new()
     {
         sender = Sender.User,
         timestamp = DateTime.Now,
-        message = new ChatMessage { Content = content }
+        Content = content
     };
 
     [Fact]

@@ -251,4 +251,113 @@ public class GenerationSessionTargetTests
             "Generating:Content",
             "Completed:None");
     }
+
+    [Fact]
+    public async Task RegenerateTarget_FillsTheNewSiblingBranch_AndKeepsOldBranchSubtree()
+    {
+        var chat = new Chat { Name = "branch-target" };
+        var kv = new FakeKV();
+        var agent = Agent.Create("agent", "");
+        agent.Save(kv);
+        var user = new Message { sender = Sender.User, timestamp = DateTime.Now, Content = "question" };
+        var oldAi = new Message { sender = Sender.AI, timestamp = DateTime.Now, Content = "old answer" };
+        var oldFollowUp = new Message { sender = Sender.User, timestamp = DateTime.Now, Content = "old follow-up" };
+        chat.AddMessage(user);
+        chat.AddMessage(oldAi);
+        chat.AddMessage(oldFollowUp);
+
+        var branch = new Message
+        {
+            sender = Sender.AI,
+            timestamp = DateTime.Now,
+            GenerationState = MessageGenerationState.Regenerating
+        };
+        chat.AddBranch(oldAi, branch);
+        chat.Messages.Should().Equal(user, branch);
+
+        var service = CreateService(kv, (targetChat, onDelta, onComplete, _) =>
+        {
+            user.Children.Should().Equal(oldAi.Id, branch.Id);
+            oldAi.Children.Should().Equal(oldFollowUp.Id);
+            chat.FindMessage(branch.Id).Should().BeSameAs(branch);
+            return CompleteAsync(targetChat, onDelta, onComplete, "new answer");
+        });
+
+        var session = service.GetOrCreateSession(chat.Guid.ToString(), agent.Guid.ToString());
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.GenerationCompleted += () => finished.SetResult();
+
+        service.StartGeneration(session, agent, chat, targetMessage: branch);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        branch.Content.Should().Be("new answer");
+        branch.GenerationState.Should().Be(MessageGenerationState.Completed);
+        chat.Messages.Should().Equal(user, branch);
+        oldAi.Content.Should().Be("old answer");
+        oldAi.Children.Should().Equal(oldFollowUp.Id);
+        oldFollowUp.Content.Should().Be("old follow-up");
+        chat.ValidateTree().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FailedGeneration_KeepsTheEmptyBranchNode()
+    {
+        var chat = new Chat { Name = "branch-failure" };
+        var kv = new FakeKV();
+        var agent = Agent.Create("agent", "");
+        agent.Save(kv);
+        var user = new Message { sender = Sender.User, timestamp = DateTime.Now, Content = "question" };
+        var oldAi = new Message { sender = Sender.AI, timestamp = DateTime.Now, Content = "old answer" };
+        chat.AddMessage(user);
+        chat.AddMessage(oldAi);
+        var branch = new Message
+        {
+            sender = Sender.AI,
+            timestamp = DateTime.Now,
+            Content = "",
+            GenerationState = MessageGenerationState.Regenerating
+        };
+        chat.AddBranch(oldAi, branch);
+
+        var service = CreateService(kv, (_, _, _, _) =>
+            throw new InvalidOperationException("provider failed"));
+        var session = service.GetOrCreateSession(chat.Guid.ToString(), agent.Guid.ToString());
+        var errors = new List<string>();
+        service.GetSession(chat.Guid.ToString())!.ErrorOccurred += (message, _) => errors.Add(message);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.GenerationCompleted += () => finished.SetResult();
+
+        service.StartGeneration(session, agent, chat, targetMessage: branch);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        errors.Should().Contain(message => message.Contains("provider failed"));
+        branch.Content.Should().BeEmpty();
+        branch.GenerationState.Should().Be(MessageGenerationState.Completed);
+        chat.Messages.Should().Equal(user, branch);
+        oldAi.Content.Should().Be("old answer");
+        chat.ValidateTree().Should().BeNull();
+    }
+
+    private static GenerationSessionService CreateService(
+        FakeKV kv,
+        Func<Chat, Func<ResponseEx, Task>, Func<ResponseEx, Task>, Func<Task>?, Task> script)
+    {
+        return new GenerationSessionService(
+            new ScriptedGenerationManager(script),
+            new Mock<IMessageStoreService>().Object,
+            kv,
+            Mock.Of<ILocService>(),
+            Mock.Of<IToolInteractionService>(),
+            Mock.Of<ILogger<GenerationSessionService>>());
+    }
+
+    private static async Task CompleteAsync(
+        Chat chat,
+        Func<ResponseEx, Task> onDelta,
+        Func<ResponseEx, Task> onComplete,
+        string content)
+    {
+        await onDelta(Response(content, ""));
+        await onComplete(Response(content, ""));
+    }
 }

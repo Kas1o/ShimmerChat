@@ -41,6 +41,7 @@ public class GenerationProviderTriggerMessagesTests
             var list = _messages[chatGuid];
             var index = list.FindIndex(m => m.Id == message.Id);
             if (index >= 0) list[index] = message;
+            else list.Add(message);
         }
 
         public void DeleteMessage(Guid chatGuid, Message message)
@@ -63,11 +64,6 @@ public class GenerationProviderTriggerMessagesTests
             => _messages.TryGetValue(chatGuid, out var list) ? list.Count : 0;
 
         public void DeleteAllMessages(Guid chatGuid) => _messages.Remove(chatGuid);
-
-        public string? GetLastMessagePreview(Guid chatGuid)
-            => _messages.TryGetValue(chatGuid, out var list) && list.Count > 0
-                ? list[^1].CurrentVersion?.Content
-                : null;
 
         public IEnumerable<Guid> GetAllChatGuids() => _messages.Keys;
     }
@@ -157,8 +153,7 @@ public class GenerationProviderTriggerMessagesTests
     {
         sender = sender,
         timestamp = DateTime.Now,
-        Order = order,
-        message = new ChatMessage { Content = content }
+        Content = content
     };
 
     private static GenerationProviderHostService CreateHost(
@@ -217,7 +212,7 @@ public class GenerationProviderTriggerMessagesTests
     }
 
     [Fact]
-    public async Task TriggerAsync_WritesAllInitialMessagesInOrder_AndAssignsOrder()
+    public async Task TriggerAsync_WritesAllInitialMessagesInOrder_AndLinksThemAsChain()
     {
         var kv = new FakeKV();
         var messageStore = new FakeMessageStore();
@@ -237,9 +232,12 @@ public class GenerationProviderTriggerMessagesTests
 
         var stored = messageStore.GetMessages(chatGuid, 0, 10);
         stored.Select(m => m.sender).Should().Equal(Sender.User, Sender.System, Sender.AI);
-        stored.Select(m => m.CurrentVersion!.Content).Should().Equal("first", "second", "third");
-        // Order 由 Chat 契约统一分配，提供器传入的值不被信任
-        stored.Select(m => m.Order).Should().Equal(0L, 1L, 2L);
+        stored.Select(m => m.Content).Should().Equal("first", "second", "third");
+        stored[0].Children.Should().Equal(stored[1].Id);
+        stored[1].Children.Should().Equal(stored[2].Id);
+        stored[0].ParentId.Should().BeNull();
+        stored[1].ParentId.Should().Be(stored[0].Id);
+        stored[2].ParentId.Should().Be(stored[1].Id);
     }
 
     [Fact]
@@ -287,7 +285,7 @@ public class GenerationProviderTriggerMessagesTests
 
         var stored = messageStore.GetMessages(chatGuid, 0, 10);
         stored.Select(m => m.sender).Should().Equal(Sender.User, Sender.System);
-        stored.Select(m => m.CurrentVersion!.Content).Should().Equal("hello", "policy");
+        stored.Select(m => m.Content).Should().Equal("hello", "policy");
     }
 
     [Fact]

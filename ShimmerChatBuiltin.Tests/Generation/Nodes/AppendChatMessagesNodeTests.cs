@@ -7,7 +7,7 @@ namespace ShimmerChatBuiltin.Tests.Generation.Nodes;
 public class AppendChatMessagesNodeTests : NodeTestBase
 {
     private static Message CreateMsg(string sender, string content, MessageGenerationState state = MessageGenerationState.Completed)
-        => new() { sender = sender, timestamp = DateTime.UtcNow, message = new ChatMessage { Content = content }, GenerationState = state };
+        => new() { sender = sender, timestamp = DateTime.UtcNow, Content = content, GenerationState = state };
 
     [Fact]
     public async Task NoChatMessages_ReturnsSuccess()
@@ -22,7 +22,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.User, "hello"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.User, "hello"));
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
@@ -46,7 +46,6 @@ public class AppendChatMessagesNodeTests : NodeTestBase
 
         var fragment = ctx.Env.Transient.Fragments.Single();
         fragment.Metadata[MessageSegmentMetadata.MessageIdKey].Should().Be(message.Id.ToString());
-        fragment.Metadata[MessageSegmentMetadata.MessageOrderKey].Should().Be(message.Order);
         var forwarded = fragment.Metadata[MessageSegmentMetadata.PersistentMetadataKey]
             .Should().BeOfType<Dictionary<string, object>>().Subject;
         forwarded["custom"].Should().Be("value");
@@ -57,7 +56,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.AI, "reply"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.AI, "reply"));
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
@@ -71,8 +70,8 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.User, "skip", MessageGenerationState.Regenerating));
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.AI, "keep"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.User, "skip", MessageGenerationState.Regenerating));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.AI, "keep"));
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
@@ -86,10 +85,10 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.System, "s"));
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.User, "u"));
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.AI, "a"));
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.ToolResult, "t"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.System, "s"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.User, "u"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.AI, "a"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.ToolResult, "t"));
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
@@ -109,7 +108,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromBase64("AAAA", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
@@ -126,28 +125,28 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromFile("abc.png", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
 
-        ctx.Env.Transient.Fragments[0].Message.Should().NotBeSameAs(message.message);
-        message.message.Images.Should().BeNull();
+        ctx.Env.Transient.Fragments[0].Message.Images.Should().ContainSingle();
         message.Images[0].Base64.Should().BeNull();
     }
 
     [Fact]
-    public async Task MessageWithoutImages_KeepsTheLiveMessageReference()
+    public async Task MessageWithoutImages_UsesIndependentRequestCopy()
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "plain");
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
         var ctx = CreateContext(env);
 
         await node.ExecuteAsync(ctx);
 
-        ctx.Env.Transient.Fragments[0].Message.Should().BeSameAs(message.message);
+        ctx.Env.Transient.Fragments[0].Message.Content = "changed in request";
+        message.Content.Should().Be("plain");
     }
 
     [Fact]
@@ -162,7 +161,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromFile("missing.png", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
         var ctx = CreateContext(env);
 
         var result = await node.ExecuteAsync(ctx);
@@ -188,7 +187,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         });
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromBase64("AAAA", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
         var ctx = CreateContext(env);
 
         var result = await node.ExecuteAsync(ctx);
@@ -206,7 +205,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var ctx = CreateContext(env);
 
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.User, "late"));
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.User, "late"));
 
         await node.ExecuteAsync(ctx);
 
@@ -217,7 +216,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     private static Message AssistantWithCalls(params string[] ids)
     {
         var message = CreateMsg(Sender.AI, "");
-        message.message.toolCalls = ids
+        message.ToolCalls = ids
             .Select(id => new SharperLLM.API.ToolCall { id = id, name = "ask_user", arguments = "{}" })
             .ToList();
         return message;
@@ -228,13 +227,14 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(CreateMsg(Sender.User, "go"));
-        env.Persistent.Chat.Messages.Add(AssistantWithCalls("c1", "c2"));
-        env.Persistent.Chat.Messages.Add(new Message
+        env.Persistent.Chat.AddMessage(CreateMsg(Sender.User, "go"));
+        env.Persistent.Chat.AddMessage(AssistantWithCalls("c1", "c2"));
+        env.Persistent.Chat.AddMessage(new Message
         {
             sender = Sender.ToolResult,
             timestamp = DateTime.UtcNow,
-            message = new ChatMessage { Content = "done", id = "c1" }
+            Content = "done",
+            ApiMessageId = "c1"
         });
         var ctx = CreateContext(env);
 
@@ -260,12 +260,13 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode();
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(AssistantWithCalls("c1"));
-        env.Persistent.Chat.Messages.Add(new Message
+        env.Persistent.Chat.AddMessage(AssistantWithCalls("c1"));
+        env.Persistent.Chat.AddMessage(new Message
         {
             sender = Sender.ToolResult,
             timestamp = DateTime.UtcNow,
-            message = new ChatMessage { Content = "done", id = "c1" }
+            Content = "done",
+            ApiMessageId = "c1"
         });
         var ctx = CreateContext(env);
 
@@ -279,7 +280,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
     {
         var node = new AppendChatMessagesNode { DanglingToolCalls = DanglingToolCallPolicy.FailFast };
         var env = new PreGenerationEnv(CreatePersistentEnv());
-        env.Persistent.Chat.Messages.Add(AssistantWithCalls("c1"));
+        env.Persistent.Chat.AddMessage(AssistantWithCalls("c1"));
         var ctx = CreateContext(env);
 
         var result = await node.ExecuteAsync(ctx);
@@ -296,7 +297,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromBase64("AAAA", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
 
         await new AppendChatMessagesNode().ExecuteAsync(CreateContext(env));
 
@@ -317,7 +318,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromBase64("AAAA", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
 
         await node.ExecuteAsync(CreateContext(env));
 
@@ -344,7 +345,7 @@ public class AppendChatMessagesNodeTests : NodeTestBase
         var env = new PreGenerationEnv(CreatePersistentEnv());
         var message = CreateMsg(Sender.User, "look");
         message.Images = new List<MessageImage> { MessageImage.FromBase64("AAAA", "image/png") };
-        env.Persistent.Chat.Messages.Add(message);
+        env.Persistent.Chat.AddMessage(message);
 
         await node.ExecuteAsync(CreateContext(env));
 

@@ -36,7 +36,7 @@ namespace ShimmerChatLib
         /// </summary>
 		public string? Greeting { get; set; }
         /// <summary>
-        /// 其他Greeting，新对话时添加至 <see cref="Message.Versions"/>
+        /// 其他Greeting，新对话时作为根消息的同级分支添加
         /// </summary>
 		public List<string> AlternativeGreetings { get; set; } = new List<string>();
         /// <summary>

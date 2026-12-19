@@ -37,7 +37,7 @@ public class PostNodeExecutionContext
 ```csharp
 public class PostGenerationEnv
 {
-    // 本轮输出（权威来源：提交阶段会用它覆盖 CurrentMessage 的当前版本）
+    // 本轮输出（权威来源：提交阶段会用它覆盖 CurrentMessage 的完整消息内容）
     public string ResponseText { get; set; }
     public ChatMessage ResponseMessage { get; private set; }
     public void SetResponse(ChatMessage message);              // 整体替换响应（含 toolCalls / thinking）
@@ -169,17 +169,27 @@ PostChat.Remove(env, target);
 放进回退列表。可把 Usage 节点放在前面、Tokenizer 节点放在后面，组合成不依赖 provider usage 的
 长度采集。Compact 的完整触发示例见 [Compact 系统](使用方法/CompactSystem.md#按上下文长度自动触发-compact后生成)。
 
-### 消息顺序契约
+### 消息树契约
 
-消息在会话内的位置由 `Message.Order` 决定，**`timestamp` 只用于展示，不参与排序**。
+会话不再有全局 `Order` 或独立的 Version 对象。每个 `Message` 是树节点，自身保存完整状态
+（内容、工具调用、图片附件、Metadata、生成状态）；`Message.Children` 是同一父节点下
+“下一条消息”的有序分支，`Message.ActiveChildId` 保存当前选中的分支。`Chat.RootMessageIds`
+与 `Chat.ActiveRootMessageId` 保存根分支（问候语即根分支）。`Chat.Messages` 是由根沿
+`ActiveChildId` 派生的**活动路径**，不是整棵树；`Chat.AllMessages` 才包含隐藏分支。
 
-- `Chat.AddMessage` 追加时分配 `末条 Order + 1`；
-- `Chat.InsertMessage(store, index, msg)` 插入后重编号并全量持久化（顺序权威来自 `Chat.Messages`）；
-- `Chat.DeleteMessage(store, msg)` 删除中间消息后把后面消息的顺序号前移为连续值，并只回写真正变化的消息（删末尾时没有重写）；
-- store 排序规则：该会话存在任何 `Order < 0` 的消息时整组回退到 `timestamp`（迁移前行为），否则按 `Order`；
-- 老数据在 `Chat.LoadAllMessages` 时懒迁移（补号 + 全量回写）：既包括 `Order < 0` 的迁移前数据，也包括旧版本删除中间消息留下的顺序空洞（`Order` 与索引错位），只处理被打开的会话。
-
-节点若绕过 `Chat` API 直接改 `ObservableCollection`，回合末的 `Chat.ValidateOrder()` 会告警；`Chat.NormalizeOrder()` 用于修复，不会自动重排。
+- `Chat.AddMessage` 把节点追加为当前活动叶子的子节点；`Chat.AddBranch` 为指定节点创建同级分支，
+  旧节点及其子树保持不变。
+- `Chat.SelectBranch` 只修改父节点（或根）的选中分支，随后重建活动路径。
+- `Chat.InsertMessageAtActiveIndex` / `Chat.InsertMessage` 在活动路径中间插入消息时，会把该位置
+  后续的分支组整体挂到新消息下，保持树的链式顺序。
+- `Chat.DeleteMessage` 移除节点并把其子节点按顺序提升到父节点（保留后续消息）；`Chat.DeleteSubtree`
+  删除节点及全部后代（Shift+删除）。
+- 消息存储按节点 Id 存取，不排序；文件与 LiteDB 实现都必须完整保存树字段。父节点的
+  `Children`/`ActiveChildId` 更新属于结构变更，调用方必须通过 `Chat` API 落库。
+- 节点若绕过 `Chat` API 直接改 `ObservableCollection`，回合末的 `Chat.ValidateTree()` 会告警，
+  不自动修复；`Chat.LoadAllMessages` 对缺失根/选中分支的旧数据只做带日志的显式恢复。
+- 旧扁平数据在 `Chat.LoadAllMessages` / `Chat.LoadAndMigrate` 时懒迁移：旧 Message 的多个
+  Version 拆成同级节点，当前版本继承旧节点 Id 与后续链，旧 Order 用于还原父子链与兄弟顺序。
 
 ### 集成点
 
@@ -187,7 +197,7 @@ PostChat.Remove(env, target);
 
 1. 执行后处理树 → `PostPipelineResult`（取消时 `OperationCanceledException` 直接上抛，不转成失败结果）
 2. 用 `ResponseMessage` 回写本轮消息，并提交节点追加的消息
-3. 顺序校验 + 消息数量与存储一致性校验（只告警，不自动修复）
+3. 树结构校验 + 节点总数与存储一致性校验（只告警，不自动修复）
 4. 按 `LoopDirective` 决定重建环境并继续，或结束
 
 ### 预设

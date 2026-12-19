@@ -228,7 +228,7 @@ public class SubAgentToolV2Tests
         probe.ChatMessageCount.Should().Be(2);
 
         var session = SubAgentSessionStore.Load(_kv, null, sessionId).Session!;
-        session.Messages.Select(m => m.CurrentVersion!.Content)
+        session.Messages.Select(m => m.Content)
             .Should().Equal(["first task", "second task"]);
         SubAgentSessionStore.List(_kv, null).Summaries.Should().ContainSingle();
     }

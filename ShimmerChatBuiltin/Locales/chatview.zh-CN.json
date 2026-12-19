@@ -12,6 +12,6 @@
   "chatview.agg.delete_turn_title": "删除整块",
   "chatview.agg.delete_turn_confirm": "将删除这一整块中的 {0} 条消息，且无法撤销。确定继续吗？",
   "chatview.action.delete_tip": "删除（Shift + 点击删除后续所有消息）",
-  "chatview.action.prev_version": "上一个版本",
-  "chatview.action.next_version": "下一个版本"
+  "chatview.action.prev_version": "上一个分支",
+  "chatview.action.next_version": "下一个分支"
 }

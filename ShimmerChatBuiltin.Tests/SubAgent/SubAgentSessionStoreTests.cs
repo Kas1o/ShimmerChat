@@ -64,8 +64,8 @@ public class SubAgentSessionStoreTests
         read.Status.Should().Be(SubAgentSessionLoadStatus.Ok);
         read.Session!.Messages.Should().HaveCount(2);
         read.Session.Messages[1].sender.Should().Be(Sender.AI);
-        read.Session.Messages[1].CurrentVersion!.Content.Should().Be("answer");
-        read.Session.Messages[1].CurrentVersion!.id.Should().Be("call-1");
+        read.Session.Messages[1].Content.Should().Be("answer");
+        read.Session.Messages[1].ApiMessageId.Should().Be("call-1");
 
         SubAgentSessionStore.List(_kv, null).Summaries[0].MessageCount.Should().Be(2);
     }
@@ -244,7 +244,7 @@ public class SubAgentSessionStoreTests
 
         var session = SubAgentSessionStore.Load(_kv, null, id).Session!;
         session.Messages.Should().HaveCount(3);
-        session.Messages.Select(m => m.CurrentVersion!.Content)
+        session.Messages.Select(m => m.Content)
             .Should().BeEquivalentTo(["do it", "one", "two"]);
     }
 }

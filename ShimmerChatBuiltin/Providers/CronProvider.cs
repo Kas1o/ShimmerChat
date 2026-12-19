@@ -140,15 +140,13 @@ namespace ShimmerChatBuiltin.Providers
             if (string.IsNullOrWhiteSpace(TriggerText))
                 return Array.Empty<Message>();
 
-            return new[]
+            var message = new Message
             {
-                new Message
-                {
-                    sender = ResolveSender(),
-                    timestamp = DateTime.Now,
-                    message = new ChatMessage { Content = TriggerText }
-                }
+                sender = ResolveSender(),
+                timestamp = DateTime.Now
             };
+            message.ApplyChatMessage(new ChatMessage { Content = TriggerText });
+            return new[] { message };
         }
 
         /// <summary>

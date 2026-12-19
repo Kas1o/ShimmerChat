@@ -25,7 +25,7 @@ namespace ShimmerChatLib.Generation
                 if (assistant.sender != Sender.AI)
                     continue;
 
-                var calls = assistant.CurrentVersion?.toolCalls;
+                var calls = assistant.ToolCalls;
                 if (calls is not { Count: > 0 })
                     continue;
 
@@ -41,7 +41,7 @@ namespace ShimmerChatLib.Generation
                 var answeredIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var r in results)
                 {
-                    var id = r.CurrentVersion?.id;
+                    var id = r.ApiMessageId;
                     if (!string.IsNullOrEmpty(id))
                         answeredIds.Add(id);
                 }

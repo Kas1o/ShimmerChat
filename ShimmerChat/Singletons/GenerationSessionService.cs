@@ -192,7 +192,8 @@ public class GenerationSessionService
     /// </summary>
     public void StartGeneration(GenerationSession session, Agent agent, Chat chat,
         bool throwExceptionInsteadOfPopup = false, PipelineTreeOverrides? overrides = null,
-        CancellationToken externalCt = default, GenerationInvocation? invocation = null)
+        CancellationToken externalCt = default, GenerationInvocation? invocation = null,
+        Message? targetMessage = null)
     {
         if (session.IsActive)
         {
@@ -207,6 +208,7 @@ public class GenerationSessionService
         session.LinkExternalToken(externalCt);
         session.IsActive = true;
         session.Phase = "pre";
+        session.GeneratingMessageId = targetMessage?.Id ?? Guid.Empty;
         session.NotifyStateChanged();
 
         var ct = session.Cts.Token;
@@ -234,6 +236,7 @@ public class GenerationSessionService
         session.ResetCts();
         session.IsActive = true;
         session.Phase = "pre";
+        session.GeneratingMessageId = Guid.Empty;
         session.NotifyStateChanged();
 
         var ct = session.Cts.Token;
@@ -255,7 +258,7 @@ public class GenerationSessionService
         GenerationInvocation invocation,
         CancellationToken ct)
     {
-        string? originalContent = continuationMessage?.CurrentVersion?.Content;
+        string? originalContent = continuationMessage?.Content;
 
         // 每次开始新一轮生成都重新从持久化读取 Agent，避免长期驻留的对话页
         // 持有过期副本，导致在其它连接中编辑的节点树 / 后处理树不生效。
@@ -288,8 +291,10 @@ public class GenerationSessionService
                 onPostGenerationStarted: () =>
                 {
                     session.Phase = "post";
-                    var msg = chat.Messages.FirstOrDefault(
-                        m => m.GenerationState == MessageGenerationState.Generating);
+                    var msg = session.GeneratingMessageId != Guid.Empty
+                        ? chat.FindMessage(session.GeneratingMessageId)
+                        : chat.Messages.FirstOrDefault(
+                            m => m.GenerationState == MessageGenerationState.Generating);
                     if (msg != null)
                         msg.GenerationState = MessageGenerationState.PostProcessing;
                     session.NotifyStateChanged();
@@ -341,7 +346,7 @@ public class GenerationSessionService
     /// </summary>
     private void FinalizeInterruptedMessages(Chat chat, string reason)
     {
-        var stale = chat.Messages.Where(m => m.IsGenerating).ToList();
+        var stale = chat.AllMessages.Where(m => m.IsGenerating).ToList();
         if (stale.Count == 0) return;
 
         foreach (var msg in stale)
@@ -384,27 +389,31 @@ public class GenerationSessionService
 
     private void HandleStreamDelta(GenerationSession session, Chat chat, ResponseEx accumulated)
     {
-        var regenerating = chat.Messages.FirstOrDefault(
-            m => m.GenerationState == MessageGenerationState.Regenerating);
+        var target = session.GeneratingMessageId != Guid.Empty
+            ? chat.FindMessage(session.GeneratingMessageId)
+            : null;
+        var regenerating = target is { GenerationState: MessageGenerationState.Regenerating }
+            ? target
+            : chat.Messages.FirstOrDefault(
+                m => m.GenerationState == MessageGenerationState.Regenerating);
         Message genMsg;
 
         if (regenerating != null)
         {
             genMsg = regenerating;
-            if (genMsg.CurrentVersion != null)
-            {
-                genMsg.CurrentVersion.Content = "";
-                genMsg.CurrentVersion.thinking = null;
-                genMsg.CurrentVersion.toolCalls = null;
-                genMsg.CurrentVersion.GenerationMetadata = null;
-            }
+            genMsg.Content = "";
+            genMsg.Thinking = null;
+            genMsg.ToolCalls = null;
+            genMsg.GenerationMetadata = null;
             genMsg.GenerationState = MessageGenerationState.Generating;
             chat.SaveMessage(_messageStore, genMsg);
         }
         else
         {
-            var existingGen = chat.Messages.FirstOrDefault(
-                m => m.GenerationState == MessageGenerationState.Generating);
+            var existingGen = target is { GenerationState: MessageGenerationState.Generating }
+                ? target
+                : chat.Messages.FirstOrDefault(
+                    m => m.GenerationState == MessageGenerationState.Generating);
             if (existingGen != null)
             {
                 genMsg = existingGen;
@@ -413,7 +422,8 @@ public class GenerationSessionService
             {
                 genMsg = new Message
                 {
-                    message = new ChatMessage { Content = "", thinking = string.Empty },
+                    Content = "",
+                    Thinking = string.Empty,
                     timestamp = DateTime.Now,
                     sender = Sender.AI,
                     GenerationState = MessageGenerationState.Generating
@@ -426,46 +436,32 @@ public class GenerationSessionService
         session.GeneratingMessageId = genMsg.Id;
 
         // 记录增量到达前的状态：据此判断本次增量实际更新了哪个生成目标（thinking / 正文 / 工具调用）。
-        var previousContent = genMsg.CurrentVersion?.Content ?? string.Empty;
-        var previousThinking = genMsg.CurrentVersion?.thinking;
-        var previousToolCalls = genMsg.CurrentVersion?.toolCalls;
+        var previousContent = genMsg.Content ?? string.Empty;
+        var previousThinking = genMsg.Thinking;
+        var previousToolCalls = genMsg.ToolCalls;
 
         // 更新消息内容（流式增量）
         if (!string.IsNullOrEmpty(accumulated.Body.Content))
         {
-            if (genMsg.CurrentVersion != null)
-                genMsg.CurrentVersion.Content = accumulated.Body.Content;
-            else
-                genMsg.message = new ChatMessage { Content = accumulated.Body.Content };
+            genMsg.Content = accumulated.Body.Content;
         }
 
         if (accumulated.Body.thinking != null)
-        {
-            if (genMsg.CurrentVersion != null)
-                genMsg.CurrentVersion.thinking = accumulated.Body.thinking;
-            else if (genMsg.message != null)
-                genMsg.message.thinking = accumulated.Body.thinking;
-        }
+            genMsg.Thinking = accumulated.Body.thinking;
 
         if (accumulated.Body.toolCalls != null)
         {
-            if (genMsg.CurrentVersion != null)
-                // 复制工具调用快照：流式累积器会原地修改自己的 ToolCall 列表，
-                // 若直接共享引用，下一次增量比较时就无法发现参数变化。
-                genMsg.CurrentVersion.toolCalls = CloneToolCalls(accumulated.Body.toolCalls);
-            else if (genMsg.message != null)
-                genMsg.message.toolCalls = CloneToolCalls(accumulated.Body.toolCalls);
+            // 复制工具调用快照：流式累积器会原地修改自己的 ToolCall 列表，
+            // 若直接共享引用，下一次增量比较时就无法发现参数变化。
+            genMsg.ToolCalls = CloneToolCalls(accumulated.Body.toolCalls);
         }
 
-        if (genMsg.CurrentVersion != null)
-            genMsg.CurrentVersion.GenerationMetadata = accumulated.Body.GenerationMetadata;
-        else if (genMsg.message != null)
-            genMsg.message.GenerationMetadata = accumulated.Body.GenerationMetadata;
+        genMsg.GenerationMetadata = accumulated.Body.GenerationMetadata;
 
-        var target = ResolveGenerationTarget(
+        var generationTarget = ResolveGenerationTarget(
             previousContent, previousThinking, previousToolCalls, accumulated.Body);
-        if (target != MessageGenerationTarget.None)
-            genMsg.GenerationTarget = target;
+        if (generationTarget != MessageGenerationTarget.None)
+            genMsg.GenerationTarget = generationTarget;
 
         session.NotifyScrollRequested();
         session.NotifyStateChanged();
@@ -533,7 +529,7 @@ public class GenerationSessionService
     private void HandleAssistantComplete(GenerationSession session, Chat chat, ResponseEx accumulated,
         string? originalContent, Message? continuationMessage)
     {
-        var genMsg = chat.Messages.FirstOrDefault(m => m.Id == session.GeneratingMessageId);
+        var genMsg = chat.FindMessage(session.GeneratingMessageId);
         if (genMsg == null)
         {
             // 后处理节点可能删掉了本轮消息（例如判定该轮无效并替换为自定义消息）。
@@ -549,17 +545,14 @@ public class GenerationSessionService
         if (continuationMessage != null)
         {
             // 续写模式：保留原始前缀
-            if (genMsg.CurrentVersion != null)
-                genMsg.CurrentVersion.Content = (originalContent ?? "") + accumulated.Body.Content;
+            genMsg.Content = (originalContent ?? "") + accumulated.Body.Content;
         }
         else
         {
-            if (genMsg.CurrentVersion != null)
-                genMsg.CurrentVersion.Content = accumulated.Body.Content;
+            genMsg.Content = accumulated.Body.Content;
         }
 
-        if (genMsg.CurrentVersion != null)
-            genMsg.CurrentVersion.GenerationMetadata = accumulated.Body.GenerationMetadata;
+        genMsg.GenerationMetadata = accumulated.Body.GenerationMetadata;
 
         genMsg.GenerationState = MessageGenerationState.Completed;
         if (continuationMessage != null)

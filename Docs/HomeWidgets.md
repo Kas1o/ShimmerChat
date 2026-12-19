@@ -161,7 +161,7 @@ Key 位于 `ShimmerChat/Locales/`（按领域拆分的 `home.*` 等多个 `*.{cu
 
 - `ShimmerChat.Tests/HomeWidgetContractTests.cs`：发现、参数契约、Id 唯一、默认 Widget、本地化 Key。
 - `ShimmerChat.Tests/HomeWidgetLayoutServiceTests.cs`：默认布局、往返、非法/未知版本/重复实例/存储失败。
-- `ShimmerChat.Tests/ChatCreationServiceTests.cs`：新建对话成功、问候语版本、Agent 不存在、存储失败。
+- `ShimmerChat.Tests/ChatCreationServiceTests.cs`：新建对话成功、问候语根分支、Agent 不存在、存储失败。
 - `ShimmerChat.Tests/GitHubReleaseServiceTests.cs`：成功、缓存、404、限流、HTTP 错误、网络错误、非法 JSON、配置错误、取消。
 
 ## 8. 已知限制

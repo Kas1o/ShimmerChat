@@ -25,8 +25,14 @@ namespace ShimmerChatLib.ChatView
 		/// <summary>当前 Agent（与宿主同一实例）。</summary>
 		public required Agent Agent { get; init; }
 
-		/// <summary>当前对话的消息列表（即 <see cref="Chat"/>.Messages）。</summary>
+		/// <summary>当前对话的活动路径（即 <see cref="Chat"/>.Messages）；隐藏分支不在这里。</summary>
 		public IReadOnlyList<Message> Messages => Chat.Messages;
+
+		/// <summary>返回消息所在分支组的全部同级消息（版本导航使用）。</summary>
+		public IReadOnlyList<Message> GetSiblingMessages(Message message) => Chat.GetSiblingMessages(message);
+
+		/// <summary>返回消息在所属分支组中的位置；-1 表示不在当前树中。</summary>
+		public int GetSiblingIndex(Message message) => Chat.GetSiblingIndex(message);
 
 		/// <summary>当前是否存在活跃生成（每次读取都取宿主实时状态）。</summary>
 		public required Func<bool> IsGenerating { get; init; }
@@ -56,11 +62,14 @@ namespace ShimmerChatLib.ChatView
 		/// </summary>
 		public Func<IReadOnlyList<Message>, Task>? DeleteMessagesAsync { get; init; }
 
-		/// <summary>删除该消息及其之后的所有消息（Shift + 删除）。</summary>
+		/// <summary>删除该消息及其全部后代分支（Shift + 删除）。</summary>
 		public required Func<Message, Task> DeleteMessagesFromAsync { get; init; }
 
 		/// <summary>从该消息重新生成。</summary>
 		public required Func<Message, Task> RegenerateFromAsync { get; init; }
+
+		/// <summary>切换到指定同级分支（该消息必须属于当前树）。</summary>
+		public required Func<Message, Task> SelectBranchAsync { get; init; }
 
 		/// <summary>从该消息继续生成（续写）。</summary>
 		public required Func<Message, Task> ContinueFromAsync { get; init; }

@@ -10,9 +10,6 @@ namespace ShimmerChatLib.Compaction
         /// <summary>来源消息 Id（字符串）。</summary>
         public const string MessageIdKey = "message_id";
 
-        /// <summary>来源消息顺序号（long，唯一权威顺序）。</summary>
-        public const string MessageOrderKey = "message_order";
-
         /// <summary>来源消息持久化 Metadata 的副本（字典）。</summary>
         public const string PersistentMetadataKey = "message_metadata";
 
@@ -22,7 +19,6 @@ namespace ShimmerChatLib.Compaction
             ArgumentNullException.ThrowIfNull(source);
 
             fragmentMetadata[MessageIdKey] = source.Id.ToString();
-            fragmentMetadata[MessageOrderKey] = source.Order;
             fragmentMetadata[PersistentMetadataKey] = new Dictionary<string, object>(source.Metadata);
         }
 
@@ -34,7 +30,7 @@ namespace ShimmerChatLib.Compaction
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(source);
 
-            foreach (var key in new[] { MessageIdKey, MessageOrderKey, PersistentMetadataKey })
+            foreach (var key in new[] { MessageIdKey, PersistentMetadataKey })
             {
                 if (source.TryGetValue(key, out var value))
                     target[key] = value;

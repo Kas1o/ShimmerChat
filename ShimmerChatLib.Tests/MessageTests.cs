@@ -1,5 +1,7 @@
 using FluentAssertions;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SharperLLM.API;
 using SharperLLM.Util;
 
 namespace ShimmerChatLib.Tests;
@@ -8,13 +10,12 @@ public class MessageTests
 {
     private static Message CreateTestMessage(string sender = Sender.AI, string content = "test content")
     {
-        var msg = new Message
+        return new Message
         {
             sender = sender,
-            timestamp = DateTime.UtcNow,
+            timestamp = new DateTime(2025, 6, 4, 12, 0, 0, DateTimeKind.Utc),
+            Content = content
         };
-        msg.message = new ChatMessage { Content = content };
-        return msg;
     }
 
     [Fact]
@@ -22,7 +23,11 @@ public class MessageTests
     {
         var msg1 = new Message { sender = Sender.AI, timestamp = DateTime.UtcNow };
         var msg2 = new Message { sender = Sender.AI, timestamp = DateTime.UtcNow };
+
         msg1.Id.Should().NotBe(msg2.Id);
+        msg1.Children.Should().BeEmpty();
+        msg1.ParentId.Should().BeNull();
+        msg1.ActiveChildId.Should().BeNull();
     }
 
     [Fact]
@@ -33,167 +38,86 @@ public class MessageTests
     }
 
     [Fact]
-    public void Message_SetFirstTime_CreatesVersion()
-    {
-        var msg = new Message { sender = Sender.AI, timestamp = DateTime.UtcNow };
-        msg.message = new ChatMessage { Content = "hello" };
-
-        msg.Versions.Should().HaveCount(1);
-        msg.CurrentVersionIndex.Should().Be(0);
-        msg.CurrentVersion!.Content.Should().Be("hello");
-    }
-
-    [Fact]
-    public void Message_SetSecondTime_ReplacesCurrentVersion()
-    {
-        var msg = CreateTestMessage(content: "first");
-        msg.message = new ChatMessage { Content = "second" };
-
-        msg.Versions.Should().HaveCount(1);
-        msg.CurrentVersion!.Content.Should().Be("second");
-    }
-
-    [Fact]
-    public void Message_ContentChanged_TriggersEvent()
+    public void Content_Setter_TriggersContentChangedOnlyWhenDifferent()
     {
         var msg = CreateTestMessage(content: "initial");
         using var monitor = msg.Monitor();
 
-        msg.message = new ChatMessage { Content = "changed" };
-
-        monitor.Should().Raise(nameof(Message.ContentChanged));
-    }
-
-    [Fact]
-    public void Message_ContentSame_NoEvent()
-    {
-        var msg = CreateTestMessage(content: "same");
-        using var monitor = msg.Monitor();
-
-        msg.message = new ChatMessage { Content = "same" };
-
+        msg.Content = "initial";
         monitor.Should().NotRaise(nameof(Message.ContentChanged));
+
+        msg.Content = "changed";
+        monitor.Should().Raise(nameof(Message.ContentChanged));
+        msg.Content.Should().Be("changed");
     }
 
     [Fact]
-    public void AddVersion_CreatesNewVersionAndSwitches()
+    public void ApplyChatMessage_CopiesAllContentFields()
     {
-        var msg = CreateTestMessage(content: "v1");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
+        var msg = CreateTestMessage();
+        var calls = new List<ToolCall> { new() { id = "c1", name = "tool", arguments = "{}" } };
 
-        msg.Versions.Should().HaveCount(2);
-        msg.CurrentVersionIndex.Should().Be(1);
-        msg.CurrentVersion!.Content.Should().Be("v2");
+        msg.ApplyChatMessage(new ChatMessage
+        {
+            Content = "new",
+            thinking = "thought",
+            id = "api-id",
+            toolCalls = calls,
+            CustomProperties = new Dictionary<string, object> { ["temperature"] = 0.2 },
+            ProviderData = new Dictionary<string, string> { ["gemini.thoughtSignature"] = "sig" },
+            GenerationMetadata = new Dictionary<string, object> { ["finish_reason"] = "stop" }
+        });
+
+        msg.Content.Should().Be("new");
+        msg.Thinking.Should().Be("thought");
+        msg.ApiMessageId.Should().Be("api-id");
+        msg.ToolCalls.Should().ContainSingle(call => call.id == "c1");
+        msg.CustomProperties!["temperature"].Should().Be(0.2);
+        msg.ProviderData!["gemini.thoughtSignature"].Should().Be("sig");
+        msg.GenerationMetadata!["finish_reason"].Should().Be("stop");
+        msg.ToolCalls.Should().NotBeSameAs(calls);
     }
 
     [Fact]
-    public void AddVersion_TriggersVersionChanged()
+    public void ApplyChatMessage_WithReplaceImages_CopiesContentImagesIntoAttachments()
     {
-        var msg = CreateTestMessage(content: "v1");
-        using var monitor = msg.Monitor();
+        var msg = CreateTestMessage();
+        msg.ApplyChatMessage(new ChatMessage
+        {
+            Content = "with image",
+            Images = [ChatImage.FromBase64("QUJD", "image/png")]
+        }, replaceImages: true);
 
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-
-        monitor.Should().Raise(nameof(Message.VersionChanged));
+        msg.Images.Should().ContainSingle(image => image.Base64 == "QUJD" && image.MimeType == "image/png");
     }
 
     [Fact]
-    public void SwitchToVersion_ValidIndex_SwitchesCorrectly()
+    public void CloneNode_DeepCopiesStateButNotTreeRelations()
     {
-        var msg = CreateTestMessage(content: "v1");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        msg.AddVersion(new ChatMessage { Content = "v3" });
+        var msg = CreateTestMessage();
+        msg.ApplyChatMessage(new ChatMessage
+        {
+            Content = "hello",
+            thinking = "think",
+            toolCalls = [new ToolCall { id = "c1", name = "tool", arguments = "{}" }]
+        });
+        msg.Images = [MessageImage.FromBase64("QUJD", "image/png")];
+        msg.Metadata["k"] = "v";
+        msg.ParentId = Guid.NewGuid();
+        msg.Children.Add(Guid.NewGuid());
+        msg.ActiveChildId = msg.Children[0];
 
-        msg.SwitchToVersion(0);
+        var clone = msg.CloneNode();
 
-        msg.CurrentVersionIndex.Should().Be(0);
-        msg.CurrentVersion!.Content.Should().Be("v1");
-    }
-
-    [Fact]
-    public void SwitchToVersion_TriggersEvent()
-    {
-        var msg = CreateTestMessage(content: "v1");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        using var monitor = msg.Monitor();
-
-        msg.SwitchToVersion(0);
-
-        monitor.Should().Raise(nameof(Message.VersionChanged));
-    }
-
-    [Fact]
-    public void SwitchToVersion_InvalidIndex_NoChange()
-    {
-        var msg = CreateTestMessage(content: "v1");
-
-        msg.SwitchToVersion(5);
-        msg.CurrentVersionIndex.Should().Be(0);
-
-        msg.SwitchToVersion(-1);
-        msg.CurrentVersionIndex.Should().Be(0);
-    }
-
-    [Fact]
-    public void SwitchToVersion_OutOfRange_DoesNotTriggerEvent()
-    {
-        var msg = CreateTestMessage(content: "v1");
-        using var monitor = msg.Monitor();
-
-        msg.SwitchToVersion(999);
-
-        monitor.Should().NotRaise(nameof(Message.VersionChanged));
-    }
-
-    [Fact]
-    public void RemoveVersion_RemovesCorrectly()
-    {
-        var msg = CreateTestMessage(content: "v1");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        msg.AddVersion(new ChatMessage { Content = "v3" });
-        msg.SwitchToVersion(1);
-
-        msg.RemoveVersion(2);
-
-        msg.Versions.Should().HaveCount(2);
-        msg.CurrentVersionIndex.Should().Be(1);
-        msg.CurrentVersion!.Content.Should().Be("v2");
-        msg.Versions[0].Content.Should().Be("v1");
-        msg.Versions[1].Content.Should().Be("v2");
-    }
-
-    [Fact]
-    public void RemoveVersion_OnlyOneVersion_DoesNothing()
-    {
-        var msg = CreateTestMessage(content: "only");
-        msg.RemoveVersion(0);
-
-        msg.Versions.Should().HaveCount(1);
-        msg.HasMultipleVersions.Should().BeFalse();
-    }
-
-    [Fact]
-    public void RemoveVersion_CurrentVersion_AdjustsIndex()
-    {
-        var msg = CreateTestMessage(content: "v1");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        msg.AddVersion(new ChatMessage { Content = "v3" });
-        msg.SwitchToVersion(1);
-
-        msg.RemoveVersion(1);
-
-        msg.CurrentVersionIndex.Should().Be(0);
-        msg.CurrentVersion!.Content.Should().Be("v1");
-    }
-
-    [Fact]
-    public void HasMultipleVersions_True_WhenMoreThanOne()
-    {
-        var msg = CreateTestMessage(content: "v1");
-        msg.HasMultipleVersions.Should().BeFalse();
-
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        msg.HasMultipleVersions.Should().BeTrue();
+        clone.Id.Should().Be(msg.Id);
+        clone.Content.Should().Be("hello");
+        clone.Thinking.Should().Be("think");
+        clone.ToolCalls.Should().NotBeSameAs(msg.ToolCalls);
+        clone.Images.Should().NotBeSameAs(msg.Images);
+        clone.Metadata.Should().NotBeSameAs(msg.Metadata);
+        clone.ParentId.Should().BeNull();
+        clone.Children.Should().BeEmpty();
+        clone.ActiveChildId.Should().BeNull();
     }
 
     [Fact]
@@ -252,16 +176,6 @@ public class MessageTests
     }
 
     [Fact]
-    public void IsStreaming_Set_True_WasRegenerating_StaysRegenerating()
-    {
-        var msg = CreateTestMessage();
-        msg.GenerationState = MessageGenerationState.Regenerating;
-        msg.IsStreaming = true;
-
-        msg.GenerationState.Should().Be(MessageGenerationState.Regenerating);
-    }
-
-    [Fact]
     public void IsStreaming_Set_False_ReturnsToCompleted()
     {
         var msg = CreateTestMessage();
@@ -269,19 +183,6 @@ public class MessageTests
         msg.IsStreaming = false;
 
         msg.GenerationState.Should().Be(MessageGenerationState.Completed);
-    }
-
-    [Fact]
-    public void IsRegenerating_OnlyTrue_WhenRegenerating()
-    {
-        var msg = CreateTestMessage();
-        msg.IsRegenerating.Should().BeFalse();
-
-        msg.GenerationState = MessageGenerationState.Generating;
-        msg.IsRegenerating.Should().BeFalse();
-
-        msg.GenerationState = MessageGenerationState.Regenerating;
-        msg.IsRegenerating.Should().BeTrue();
     }
 
     [Fact]
@@ -297,23 +198,127 @@ public class MessageTests
     }
 
     [Fact]
-    public void JsonSerialization_Roundtrip_PreservesData()
+    public void JsonSerialization_Roundtrip_PreservesCompleteStateAndTreeFields()
     {
         var msg = CreateTestMessage(content: "hello world");
-        msg.AddVersion(new ChatMessage { Content = "v2" });
-        msg.SwitchToVersion(0);
+        msg.ApplyChatMessage(new ChatMessage
+        {
+            Content = "hello world",
+            thinking = "thought",
+            id = "api-id",
+            toolCalls = [new ToolCall { id = "call-1", name = "search", arguments = "{}" }]
+        });
+        msg.Images = [MessageImage.FromFile("img.png", "image/png")];
+        msg.Metadata["compact_test"] = "value";
+        var childId = Guid.NewGuid();
+        msg.ParentId = Guid.NewGuid();
+        msg.Children.Add(childId);
+        msg.ActiveChildId = childId;
         msg.GenerationState = MessageGenerationState.Generating;
-        msg.timestamp = new DateTime(2025, 6, 4, 12, 0, 0, DateTimeKind.Utc);
 
         var json = JsonConvert.SerializeObject(msg);
-        var deserialized = JsonConvert.DeserializeObject<Message>(json)!;
+        var jobj = JObject.Parse(json);
+        jobj.ContainsKey("_versions").Should().BeFalse();
+        jobj.ContainsKey("_currentVersionIndex").Should().BeFalse();
+        jobj.ContainsKey("CurrentVersionIndex").Should().BeFalse();
+        jobj.ContainsKey("Order").Should().BeFalse();
 
+        var deserialized = JsonConvert.DeserializeObject<Message>(json)!;
         deserialized.Id.Should().Be(msg.Id);
         deserialized.sender.Should().Be(msg.sender);
         deserialized.timestamp.Should().Be(msg.timestamp);
-        deserialized.CurrentVersion!.Content.Should().Be("hello world");
-        deserialized.Versions.Should().HaveCount(2);
-        deserialized.CurrentVersionIndex.Should().Be(0);
+        deserialized.Content.Should().Be("hello world");
+        deserialized.Thinking.Should().Be("thought");
+        deserialized.ApiMessageId.Should().Be("api-id");
+        deserialized.ToolCalls.Should().ContainSingle(call => call.id == "call-1");
+        deserialized.Images.Should().ContainSingle(image => image.FileName == "img.png");
+        deserialized.Metadata["compact_test"].Should().Be("value");
+        deserialized.ParentId.Should().Be(msg.ParentId);
+        deserialized.Children.Should().Equal(childId);
+        deserialized.ActiveChildId.Should().Be(childId);
+        deserialized.GenerationState.Should().Be(MessageGenerationState.Generating);
+    }
+
+    [Fact]
+    public void LegacyJson_WithVersions_DeserializesCurrentVersionAndKeepsMigrationSource()
+    {
+        var id = Guid.NewGuid();
+        var json = $$"""
+        {
+          "Id": "{{id}}",
+          "sender": "AI",
+          "timestamp": "2025-06-04T12:00:00Z",
+          "Order": 7,
+          "_currentVersionIndex": 1,
+          "_versions": [
+            { "Content": "old", "thinking": "old-thought", "id": "api-1" },
+            { "Content": "current", "thinking": "thought", "id": "api-2" }
+          ],
+          "Metadata": { "legacy": "yes" }
+        }
+        """;
+
+        var msg = JsonConvert.DeserializeObject<Message>(json)!;
+
+        msg.Id.Should().Be(id);
+        msg.Content.Should().Be("current");
+        msg.Thinking.Should().Be("thought");
+        msg.ApiMessageId.Should().Be("api-2");
+        msg.Metadata["legacy"].Should().Be("yes");
+        msg.IsLegacyFormat.Should().BeTrue();
+        msg.LegacyOrder.Should().Be(7);
+        msg.LegacyCurrentVersionIndex.Should().Be(1);
+        msg.LegacyVersions.Should().HaveCount(2);
+        msg.LegacyVersions![0].Content.Should().Be("old");
+    }
+
+    [Fact]
+    public void LegacyJson_WithSingleMessageProperty_DeserializesContent()
+    {
+        var json = """
+        {
+          "Id": "11111111-1111-1111-1111-111111111111",
+          "sender": "User",
+          "timestamp": "2025-06-04T12:00:00Z",
+          "message": { "Content": "single", "id": "api-1" }
+        }
+        """;
+
+        var msg = JsonConvert.DeserializeObject<Message>(json)!;
+
+        msg.Content.Should().Be("single");
+        msg.ApiMessageId.Should().Be("api-1");
+        msg.IsLegacyFormat.Should().BeTrue();
+    }
+
+    [Fact]
+    public void LegacyJson_ReserializationKeepsVersionsAndOrderForStoreMigration()
+    {
+        var id = Guid.NewGuid();
+        var json = $$"""
+        {
+          "Id": "{{id}}",
+          "sender": "AI",
+          "timestamp": "2025-06-04T12:00:00Z",
+          "Order": 3,
+          "_currentVersionIndex": 0,
+          "_versions": [
+            { "Content": "first" },
+            { "Content": "second" }
+          ]
+        }
+        """;
+        var msg = JsonConvert.DeserializeObject<Message>(json)!;
+
+        var roundTrippedJson = JsonConvert.SerializeObject(msg);
+        var jobj = JObject.Parse(roundTrippedJson);
+
+        jobj["_versions"]!.Should().HaveCount(2);
+        jobj["_currentVersionIndex"]!.Value<int>().Should().Be(0);
+        jobj["Order"]!.Value<long>().Should().Be(3);
+        var again = JsonConvert.DeserializeObject<Message>(roundTrippedJson)!;
+        again.Content.Should().Be("first");
+        again.LegacyVersions.Should().HaveCount(2);
     }
 
     [Fact]
@@ -324,9 +329,11 @@ public class MessageTests
     }
 
     [Fact]
-    public void CurrentVersion_EmptyMessage_ReturnsNull()
+    public void EmptyContent_IsAllowed()
     {
-        var msg = new Message { sender = Sender.AI, timestamp = DateTime.UtcNow };
-        msg.CurrentVersion.Should().BeNull();
+        var msg = CreateTestMessage(content: "");
+        msg.Content.Should().BeEmpty();
+        msg.Thinking.Should().BeNull();
+        msg.ToolCalls.Should().BeNull();
     }
 }
