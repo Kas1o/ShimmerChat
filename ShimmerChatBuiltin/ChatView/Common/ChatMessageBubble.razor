@@ -7,6 +7,8 @@
 @inject IMessageStoreService MessageStore
 @inject IMessageDisplayService MessageDisplayService
 @inject IImageAttachmentService ImageAttachments
+@inject IPopupService PopupService
+@inject ILogger<ChatMessageBubble> Logger
 @implements IDisposable
 
 @*
@@ -85,6 +87,14 @@
 							@onclick="EnterEditMode">
 							<i class="bi bi-pencil" aria-hidden="true"></i>
 						</button>
+						@if (CanAdvancedEdit)
+						{
+							<button type="button" class="chat-msg-act"
+								data-tip="@Loc["chatview.action.advanced_edit_tip"]" aria-label="@Loc["chatview.action.advanced_edit"]"
+								@onclick="EnterAdvancedEditMode">
+								<i class="bi bi-sliders" aria-hidden="true"></i>
+							</button>
+						}
 					}
 					<button type="button" class="chat-msg-act chat-msg-act-del"
 						data-tip="@Loc["chatview.action.delete_tip"]" aria-label="@Loc["BUTTON_DELETE"]"
@@ -107,8 +117,19 @@
 			<label>@Loc["msg.label_content"]</label>
 			<textarea @bind="editContent" rows="4" class="su-input su-mb-2"></textarea>
 			<button class="su-btn su-btn-success su-btn-sm" @onclick="SaveEdit">@Loc["BUTTON_SAVE"]</button>
+			@if (CanSaveAsBranch)
+			{
+				<button class="su-btn su-btn-sm" @onclick="SaveEditAsNewBranch"
+					disabled="@Context.IsGenerating()"
+					title="@Loc["chatview.action.save_as_branch_tip"]">@Loc["chatview.action.save_as_branch"]</button>
+			}
 			<button class="su-btn su-btn-sm" @onclick="CancelEdit">@Loc["BUTTON_CANCEL"]</button>
 		</div>
+	}
+	else if (isAdvancedEditMode)
+	{
+		<ChatMessageAdvancedEditor Context="Context" Message="message"
+			OnCancel="ExitAdvancedEdit" OnSaved="ExitAdvancedEdit" />
 	}
 	else
 	{
@@ -164,7 +185,7 @@
 		}
 	}
 
-	@if (ShowToolCalls && message.ToolCalls is { Count: > 0 })
+	@if (!isAdvancedEditMode && ShowToolCalls && message.ToolCalls is { Count: > 0 })
 	{
 		<ToolCallDetails message="message" />
 	}
@@ -209,6 +230,7 @@
 	public string? ToolResultTitleOverride { get; set; }
 
 	private bool isEditMode = false;
+	private bool isAdvancedEditMode = false;
 	private string editContent = string.Empty;
 	private string editThinking = string.Empty;
 
@@ -221,6 +243,8 @@
 	private bool HasSiblingBranches => Siblings.Count > 1;
 	private bool CanSelectPreviousBranch => !Context.IsGenerating() && SiblingIndex > 0;
 	private bool CanSelectNextBranch => !Context.IsGenerating() && SiblingIndex >= 0 && SiblingIndex < Siblings.Count - 1;
+	private bool CanSaveAsBranch => Context.SaveEditAsBranchAsync is not null;
+	private bool CanAdvancedEdit => Context.SaveAdvancedEditAsync is not null;
 
 	/// <summary>消息携带的图像附件（无图像时为空）。</summary>
 	private IReadOnlyList<MessageImage> CurrentImages =>
@@ -394,13 +418,54 @@
 	private void EnterEditMode()
 	{
 		if (isEditMode || message.IsStreaming) { CancelEdit(); return; }
+		isAdvancedEditMode = false;
 		isEditMode = true; editContent = stringContent; editThinking = message.Thinking ?? string.Empty;
 	}
+
+	private void EnterAdvancedEditMode()
+	{
+		if (message.IsStreaming) return;
+		isEditMode = false;
+		isAdvancedEditMode = !isAdvancedEditMode;
+	}
+
+	private void ExitAdvancedEdit() => isAdvancedEditMode = false;
 
 	private void SaveEdit()
 	{
 		message.Content = editContent; message.Thinking = editThinking;
 		isEditMode = false; Context.Chat.SaveMessage(MessageStore, message); Context.MarkDirty();
+	}
+
+	private async Task SaveEditAsNewBranch()
+	{
+		if (Context.SaveEditAsBranchAsync is not { } saveAsBranch) return;
+
+		MessageEditResult result;
+		try
+		{
+			result = await saveAsBranch(message, editContent, editThinking);
+		}
+		catch (Exception ex)
+		{
+			// 宿主契约要求以结果返回失败；抛出异常说明宿主实现违约，记录完整错误并提示用户，不能静默。
+			Logger.LogError(ex, "[ChatMessageBubble] SaveEditAsBranchAsync threw for message {MessageId}.", message.Id);
+			await PopupService.ShowAsync(Loc["chat.edit_failed_generic"], Loc["chat.edit_failed_title"]);
+			return;
+		}
+
+		if (!result.Success || result.Message is null)
+		{
+			Logger.LogWarning(
+				"[ChatMessageBubble] Saving message {MessageId} as a new branch failed: {ErrorCode} {ErrorMessage}",
+				message.Id, result.ErrorCode, result.ErrorMessage);
+			await PopupService.ShowAsync(
+				string.IsNullOrEmpty(result.ErrorMessage) ? Loc["chat.edit_failed_generic"] : result.ErrorMessage!,
+				Loc["chat.edit_failed_title"]);
+			return;
+		}
+
+		isEditMode = false;
 	}
 
 	private void CancelEdit() => isEditMode = false;

@@ -643,6 +643,8 @@ if (PanelContext is LiveAgentPanelContext live)
 | `Chat` / `Agent` / `Messages` | 与宿主同一实例的活对象；`Messages` 是当前活动路径，完整树用 `Chat.AllMessages` |
 | `GetSiblingMessages` / `GetSiblingIndex` | 同父分支组与当前消息在其中的位置（分支导航） |
 | `SelectBranchAsync(message)` | 切换到指定同级分支，重建活动路径并持久化 |
+| `SaveEditAsBranchAsync(message, content, thinking)` | 可选：把编辑后的正文与思考保存为新的同级分支（版本）并选中，原消息不变；返回 `MessageEditResult`（含集中定义的错误码），失败时界面必须提示用户。为 `null` 时界面不显示该入口 |
+| `SaveAdvancedEditAsync(message, draft, saveAsNewBranch)` | 可选：高级编辑，提交 `MessageEditDraft` 完整快照（图像、ToolCalls、Id、Metadata、CustomProperties、ProviderData、GenerationMetadata 等）。`true` 时创建新的同级分支并分配新 Id，`false` 时就地更新（可改 Id 并重映射树引用与消息存储）。返回 `MessageEditResult`；为 `null` 时界面不显示“高级编辑”入口 |
 | `IsGenerating()` / `GenerationPhase()` | 生成状态（每次读取取宿主实时值） |
 | `SendAsync(text)` / `SendWithImagesAsync(text, images)` | 发送消息（启动生成）；带图版本接收已持久化的 `MessageImage` 附件列表，文本可为空 |
 | `StopGenerationAsync()` | 停止生成 |

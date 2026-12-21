@@ -180,6 +180,10 @@ PostChat.Remove(env, target);
 - `Chat.AddMessage` 把节点追加为当前活动叶子的子节点；`Chat.AddBranch` 为指定节点创建同级分支，
   旧节点及其子树保持不变。
 - `Chat.SelectBranch` 只修改父节点（或根）的选中分支，随后重建活动路径。
+- `Chat.AddEditedBranch` 以原节点为模板创建应用编辑内容的新同级分支并选中（“保存为新分支”）；
+  原节点及其子树保持不变，新分支是叶子节点，持久化失败时回滚内存树修改。
+- `Chat.ApplyMessageEdit` 就地应用高级编辑草稿（含图像、ToolCalls、Metadata 等）；修改 `Id` 时
+  同步重映射父/子/根引用与消息存储记录，失败时回滚内存与已写入的存储。
 - `Chat.InsertMessageAtActiveIndex` / `Chat.InsertMessage` 在活动路径中间插入消息时，会把该位置
   后续的分支组整体挂到新消息下，保持树的链式顺序。
 - `Chat.DeleteMessage` 移除节点并把其子节点按顺序提升到父节点（保留后续消息）；`Chat.DeleteSubtree`

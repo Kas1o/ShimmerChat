@@ -71,6 +71,21 @@ namespace ShimmerChatLib.ChatView
 		/// <summary>切换到指定同级分支（该消息必须属于当前树）。</summary>
 		public required Func<Message, Task> SelectBranchAsync { get; init; }
 
+		/// <summary>
+		/// 把对 <paramref name="message"/> 的编辑内容（正文与思考）保存为一条新的同级分支（版本）并选中，
+		/// 原消息及其子树保持不变。返回明确结果：失败时原树不变，界面必须提示用户。
+		/// 可选能力：为 <c>null</c> 时界面不显示“保存为新分支”入口（兼容未提供该能力的旧宿主）。
+		/// </summary>
+		public Func<Message, string, string?, Task<MessageEditResult>>? SaveEditAsBranchAsync { get; init; }
+
+		/// <summary>
+		/// 高级编辑：提交完整可编辑字段快照。<paramref name="saveAsNewBranch"/> 为 <c>true</c> 时
+		/// 创建新的同级分支并选中（分配新 Id），否则就地更新 <paramref name="message"/>（可改 Id，
+		/// 宿主负责重映射父/子引用与消息存储）。失败时原树不变并返回明确结果，界面必须提示用户。
+		/// 可选能力：为 <c>null</c> 时界面不显示“高级编辑”入口（兼容未提供该能力的旧宿主）。
+		/// </summary>
+		public Func<Message, MessageEditDraft, bool, Task<MessageEditResult>>? SaveAdvancedEditAsync { get; init; }
+
 		/// <summary>从该消息继续生成（续写）。</summary>
 		public required Func<Message, Task> ContinueFromAsync { get; init; }
 

@@ -1,0 +1,528 @@
+@using System.Globalization
+@using Newtonsoft.Json
+@using Newtonsoft.Json.Linq
+@using SharperLLM.API
+@inject ILocService Loc
+@inject IPopupService PopupService
+@inject ILogger<ChatMessageAdvancedEditor> Logger
+
+@*
+	消息的高级编辑表单：在保留“正文 / 思考”的同时暴露消息的其余可编辑状态
+	（发送者、时间、ApiMessageId、图像附件、ToolCalls、Metadata 等）。
+	树结构字段只读：它们必须通过 Chat 的树操作维护。普通编辑入口不受影响。
+*@
+
+<div class="chat-msg-advanced-edit">
+	<style>
+		.chat-msg-advanced-edit { display: flex; flex-direction: column; gap: var(--su-space-2); border: var(--su-border-size) solid var(--su-border-0); border-radius: var(--su-radius-md); padding: var(--su-space-3); background: var(--su-surface-1); }
+		.chat-adv-head { display: flex; flex-direction: column; gap: 2px; }
+		.chat-adv-hint, .chat-adv-field-hint { font-size: var(--su-font-xs); color: var(--su-text-1); }
+		.chat-adv-errors { color: var(--su-danger); font-size: var(--su-font-sm); border: 1px solid var(--su-danger); border-radius: var(--su-radius-sm); padding: var(--su-space-2); }
+		.chat-adv-errors ul { margin: 0; padding-left: 1.2em; }
+		.chat-adv-generating { color: var(--su-warning, #b45309); font-size: var(--su-font-sm); }
+		.chat-adv-section { border: var(--su-border-size) solid var(--su-border-0); border-radius: var(--su-radius-sm); padding: var(--su-space-2) var(--su-space-3); }
+		.chat-adv-section > summary { cursor: pointer; font-weight: 600; }
+		.chat-adv-grid { display: grid; grid-template-columns: minmax(110px, 170px) minmax(0, 1fr); gap: var(--su-space-2); align-items: start; margin-top: var(--su-space-2); }
+		.chat-adv-grid > label { padding-top: 6px; font-size: var(--su-font-sm); color: var(--su-text-1); }
+		.chat-adv-control { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+		.chat-adv-grid textarea { min-height: 72px; resize: vertical; }
+		.chat-adv-json { font-family: var(--su-font-mono, monospace); font-size: var(--su-font-xs); min-height: 84px; resize: vertical; width: 100%; }
+		.chat-adv-toolcall { display: flex; flex-direction: column; gap: var(--su-space-1); border: var(--su-border-size) dashed var(--su-border-0); border-radius: var(--su-radius-sm); padding: var(--su-space-2); margin-top: var(--su-space-2); }
+		.chat-adv-toolcall-head { display: flex; align-items: center; justify-content: space-between; gap: var(--su-space-2); }
+		.chat-adv-toolbar, .chat-adv-actions { display: flex; flex-wrap: wrap; gap: var(--su-space-2); align-items: center; }
+		.chat-adv-toolcall label, .chat-adv-json-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--su-font-sm); }
+		.chat-adv-json-field { margin-top: var(--su-space-2); }
+		.chat-adv-tree { display: grid; grid-template-columns: minmax(110px, 170px) minmax(0, 1fr); gap: 4px var(--su-space-2); margin: var(--su-space-2) 0 0; font-size: var(--su-font-xs); }
+		.chat-adv-tree dt { color: var(--su-text-1); }
+		.chat-adv-tree dd { margin: 0; word-break: break-all; }
+		.chat-adv-empty { color: var(--su-text-1); font-size: var(--su-font-sm); margin-top: var(--su-space-1); }
+	</style>
+
+	<div class="chat-adv-head">
+		<strong>@Loc["chatview.advanced.title"]</strong>
+		<span class="chat-adv-hint">@Loc["chatview.advanced.hint"]</span>
+	</div>
+
+	@if (_errors.Count > 0)
+	{
+		<div class="chat-adv-errors" role="alert">
+			<ul>
+				@foreach (var error in _errors)
+				{
+					<li>@error</li>
+				}
+			</ul>
+		</div>
+	}
+
+	@if (Context.IsGenerating())
+	{
+		<div class="chat-adv-generating">@Loc["chatview.advanced.generating"]</div>
+	}
+
+	<details class="chat-adv-section" open>
+		<summary>@Loc["chatview.advanced.section_basic"]</summary>
+		<div class="chat-adv-grid">
+			<label for="@_idInputId">@Loc["chatview.advanced.id"]</label>
+			<div class="chat-adv-control">
+				<input id="@_idInputId" class="su-input" data-field="id" @bind="_idText" spellcheck="false" />
+				<div class="chat-adv-field-hint">@Loc["chatview.advanced.id_hint"]</div>
+			</div>
+
+			<label for="@_senderInputId">@Loc["chatview.advanced.sender"]</label>
+			<div class="chat-adv-control">
+				<input id="@_senderInputId" class="su-input" data-field="sender" list="@_senderListId" @bind="_sender" spellcheck="false" />
+				<datalist id="@_senderListId">
+					<option value="@ShimmerChatLib.Sender.User">@Loc["chatview.advanced.sender_user"]</option>
+					<option value="@ShimmerChatLib.Sender.AI">@Loc["chatview.advanced.sender_ai"]</option>
+					<option value="@ShimmerChatLib.Sender.System">@Loc["chatview.advanced.sender_system"]</option>
+					<option value="@ShimmerChatLib.Sender.ToolResult">@Loc["chatview.advanced.sender_tool"]</option>
+				</datalist>
+			</div>
+
+			<label for="@_timestampInputId">@Loc["chatview.advanced.timestamp"]</label>
+			<div class="chat-adv-control">
+				<input id="@_timestampInputId" type="datetime-local" step="1" class="su-input" data-field="timestamp"
+					value="@_timestampText" @onchange="OnTimestampChanged" />
+			</div>
+
+			<label for="@_apiMessageIdInputId">@Loc["chatview.advanced.api_message_id"]</label>
+			<div class="chat-adv-control">
+				<input id="@_apiMessageIdInputId" class="su-input" data-field="apiMessageId" @bind="_apiMessageId" spellcheck="false" />
+				<div class="chat-adv-field-hint">@Loc["chatview.advanced.api_message_id_hint"]</div>
+			</div>
+
+			<label for="@_contentInputId">@Loc["chatview.advanced.content"]</label>
+			<div class="chat-adv-control">
+				<textarea id="@_contentInputId" class="su-input" data-field="content" rows="5" @bind="_content"></textarea>
+			</div>
+
+			<label for="@_thinkingInputId">@Loc["chatview.advanced.thinking"]</label>
+			<div class="chat-adv-control">
+				<textarea id="@_thinkingInputId" class="su-input" data-field="thinking" rows="3" @bind="_thinking"></textarea>
+			</div>
+		</div>
+	</details>
+
+	<details class="chat-adv-section" open>
+		<summary>@Loc["chatview.advanced.section_images"]</summary>
+		<ImageListEditor Value="@ImagesJson" ValueChanged="OnImagesChanged" />
+		@if (_imageParseError != null)
+		{
+			<div class="chat-adv-errors">@Loc.Format("chatview.advanced.error_images", _imageParseError)</div>
+		}
+	</details>
+
+	<details class="chat-adv-section" open>
+		<summary>@Loc.Format("chatview.advanced.section_toolcalls", _toolCalls.Count)</summary>
+		@if (_toolCalls.Count == 0)
+		{
+			<div class="chat-adv-empty">@Loc["chatview.advanced.tool_empty"]</div>
+		}
+		@for (int i = 0; i < _toolCalls.Count; i++)
+		{
+			var index = i;
+			<div class="chat-adv-toolcall">
+				<div class="chat-adv-toolcall-head">
+					<strong>@Loc.Format("chatview.advanced.tool_call", index + 1)</strong>
+					<span class="chat-adv-toolbar">
+						<button type="button" class="su-btn su-btn-sm" disabled="@(index == 0)"
+							title="@Loc["chatview.advanced.move_up"]" aria-label="@Loc["chatview.advanced.move_up"]"
+							@onclick="() => MoveToolCall(index, -1)">↑</button>
+						<button type="button" class="su-btn su-btn-sm" disabled="@(index == _toolCalls.Count - 1)"
+							title="@Loc["chatview.advanced.move_down"]" aria-label="@Loc["chatview.advanced.move_down"]"
+							@onclick="() => MoveToolCall(index, 1)">↓</button>
+						<button type="button" class="su-btn su-btn-sm"
+							@onclick="() => RemoveToolCall(index)">@Loc["chatview.advanced.remove_tool_call"]</button>
+					</span>
+				</div>
+				<label>@Loc["chatview.advanced.tool_name"]
+					<input class="su-input" data-field="tool-name" @bind="_toolCalls[index].name" spellcheck="false" />
+				</label>
+				<label>@Loc["chatview.advanced.tool_id"]
+					<input class="su-input" data-field="tool-id" @bind="_toolCalls[index].id" spellcheck="false" />
+				</label>
+				<label>@Loc["chatview.advanced.tool_index"]
+					<input class="su-input" type="number" data-field="tool-index" @bind="_toolCalls[index].index" />
+				</label>
+				<label>@Loc["chatview.advanced.tool_arguments"]
+					<textarea class="su-input chat-adv-json" data-field="tool-arguments" rows="3" spellcheck="false" @bind="_toolCalls[index].arguments"></textarea>
+				</label>
+			</div>
+		}
+		<div class="chat-adv-toolbar" style="margin-top: var(--su-space-2);">
+			<button type="button" class="su-btn su-btn-sm" @onclick="AddToolCall">@Loc["chatview.advanced.add_tool_call"]</button>
+		</div>
+	</details>
+
+	<details class="chat-adv-section">
+		<summary>@Loc["chatview.advanced.section_metadata"]</summary>
+		<div class="chat-adv-json-field">
+			<label for="@_metadataInputId">@Loc["chatview.advanced.metadata"]</label>
+			<textarea id="@_metadataInputId" class="su-input chat-adv-json" data-field="metadata" rows="5" spellcheck="false" @bind="_metadataJson"></textarea>
+		</div>
+		<div class="chat-adv-json-field">
+			<label for="@_customPropertiesInputId">@Loc["chatview.advanced.custom_properties"]</label>
+			<textarea id="@_customPropertiesInputId" class="su-input chat-adv-json" data-field="customProperties" rows="4" spellcheck="false" @bind="_customPropertiesJson"></textarea>
+		</div>
+		<div class="chat-adv-json-field">
+			<label for="@_providerDataInputId">@Loc["chatview.advanced.provider_data"]</label>
+			<textarea id="@_providerDataInputId" class="su-input chat-adv-json" data-field="providerData" rows="3" spellcheck="false" @bind="_providerDataJson"></textarea>
+		</div>
+		<div class="chat-adv-json-field">
+			<label for="@_generationMetadataInputId">@Loc["chatview.advanced.generation_metadata"]</label>
+			<textarea id="@_generationMetadataInputId" class="su-input chat-adv-json" data-field="generationMetadata" rows="4" spellcheck="false" @bind="_generationMetadataJson"></textarea>
+		</div>
+		<div class="chat-adv-field-hint">@Loc["chatview.advanced.json_object_hint"]</div>
+	</details>
+
+	<details class="chat-adv-section">
+		<summary>@Loc["chatview.advanced.section_tree"]</summary>
+		<dl class="chat-adv-tree">
+			<dt>@Loc["chatview.advanced.tree_parent"]</dt>
+			<dd>@FormatGuid(Message.ParentId)</dd>
+			<dt>@Loc["chatview.advanced.tree_children"]</dt>
+			<dd>@FormatChildren()</dd>
+			<dt>@Loc["chatview.advanced.tree_active_child"]</dt>
+			<dd>@FormatGuid(Message.ActiveChildId)</dd>
+			<dt>@Loc["chatview.advanced.tree_generation_state"]</dt>
+			<dd>@Message.GenerationState</dd>
+		</dl>
+	</details>
+
+	<div class="chat-adv-actions">
+		<button type="button" class="su-btn su-btn-success su-btn-sm" data-action="save-advanced"
+			disabled="@(!CanSave)" @onclick="() => SaveAsync(false)">@Loc["BUTTON_SAVE"]</button>
+		<button type="button" class="su-btn su-btn-sm" data-action="save-advanced-branch"
+			disabled="@(!CanSave)" @onclick="() => SaveAsync(true)">@Loc["chatview.action.save_as_branch"]</button>
+		<button type="button" class="su-btn su-btn-sm" data-action="cancel-advanced"
+			disabled="@_saving" @onclick="CancelAsync">@Loc["BUTTON_CANCEL"]</button>
+	</div>
+</div>
+
+@code {
+	[Parameter, EditorRequired] public ChatViewContext Context { get; set; } = default!;
+
+	[Parameter, EditorRequired] public Message Message { get; set; } = default!;
+
+	[Parameter] public EventCallback OnCancel { get; set; }
+
+	[Parameter] public EventCallback OnSaved { get; set; }
+
+	private readonly string _instanceId = Guid.NewGuid().ToString("N");
+	private string _idInputId => $"chat-adv-{_instanceId}-id";
+	private string _senderInputId => $"chat-adv-{_instanceId}-sender";
+	private string _senderListId => $"chat-adv-{_instanceId}-senders";
+	private string _timestampInputId => $"chat-adv-{_instanceId}-timestamp";
+	private string _apiMessageIdInputId => $"chat-adv-{_instanceId}-api-message-id";
+	private string _contentInputId => $"chat-adv-{_instanceId}-content";
+	private string _thinkingInputId => $"chat-adv-{_instanceId}-thinking";
+	private string _metadataInputId => $"chat-adv-{_instanceId}-metadata";
+	private string _customPropertiesInputId => $"chat-adv-{_instanceId}-custom-properties";
+	private string _providerDataInputId => $"chat-adv-{_instanceId}-provider-data";
+	private string _generationMetadataInputId => $"chat-adv-{_instanceId}-generation-metadata";
+
+	private Message? _loadedMessage;
+
+	private string _idText = string.Empty;
+	private string _sender = ShimmerChatLib.Sender.User;
+	private string _timestampText = string.Empty;
+	private string _apiMessageId = string.Empty;
+	private string _content = string.Empty;
+	private string _thinking = string.Empty;
+	private List<ToolCall> _toolCalls = new();
+	private List<MessageImage> _images = new();
+	private string _metadataJson = string.Empty;
+	private string _customPropertiesJson = string.Empty;
+	private string _providerDataJson = string.Empty;
+	private string _generationMetadataJson = string.Empty;
+	private string? _imageParseError;
+	private readonly List<string> _errors = new();
+	private bool _saving;
+
+	private bool CanSave => !_saving && !Context.IsGenerating();
+
+	private string ImagesJson => ImageListEditor.SerializeImages(_images);
+
+	protected override void OnParametersSet()
+	{
+		base.OnParametersSet();
+		if (!ReferenceEquals(_loadedMessage, Message))
+		{
+			_loadedMessage = Message;
+			LoadDraft();
+		}
+	}
+
+	private void LoadDraft()
+	{
+		var draft = MessageEditDraft.FromMessage(Message);
+		_idText = draft.Id.ToString();
+		_sender = draft.Sender;
+		_timestampText = draft.Timestamp.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+		_apiMessageId = draft.ApiMessageId ?? string.Empty;
+		_content = draft.Content;
+		_thinking = draft.Thinking ?? string.Empty;
+		_toolCalls = draft.ToolCalls ?? new List<ToolCall>();
+		_images = draft.Images ?? new List<MessageImage>();
+		_metadataJson = FormatJson(draft.Metadata);
+		_customPropertiesJson = FormatJson(draft.CustomProperties);
+		_providerDataJson = FormatJson(draft.ProviderData);
+		_generationMetadataJson = FormatJson(draft.GenerationMetadata);
+		_imageParseError = null;
+		_errors.Clear();
+		_saving = false;
+	}
+
+	private static string FormatJson(object? value)
+		=> value is null ? string.Empty : JsonConvert.SerializeObject(value, Formatting.Indented);
+
+	private void OnTimestampChanged(ChangeEventArgs e)
+		=> _timestampText = e.Value?.ToString() ?? string.Empty;
+
+	private void OnImagesChanged(string json)
+	{
+		if (ImageListEditor.TryParseImages(json, out var images, out var error))
+		{
+			_images = images;
+			_imageParseError = null;
+			return;
+		}
+
+		_imageParseError = error ?? "unknown error";
+		Logger.LogError(
+			"[ChatMessageAdvancedEditor] ImageListEditor emitted invalid image JSON for message {MessageId}: {Error}",
+			Message.Id, error);
+	}
+
+	private void AddToolCall()
+	{
+		_toolCalls.Add(new ToolCall
+		{
+			name = string.Empty,
+			id = string.Empty,
+			arguments = "{}",
+			index = _toolCalls.Count
+		});
+	}
+
+	private void RemoveToolCall(int index)
+	{
+		if (index < 0 || index >= _toolCalls.Count) return;
+		_toolCalls.RemoveAt(index);
+	}
+
+	private void MoveToolCall(int index, int delta)
+	{
+		int target = index + delta;
+		if (index < 0 || index >= _toolCalls.Count || target < 0 || target >= _toolCalls.Count) return;
+		(_toolCalls[index], _toolCalls[target]) = (_toolCalls[target], _toolCalls[index]);
+	}
+
+	private async Task CancelAsync()
+	{
+		await OnCancel.InvokeAsync();
+	}
+
+	private async Task SaveAsync(bool saveAsNewBranch)
+	{
+		if (_saving || Context.IsGenerating()) return;
+
+		_errors.Clear();
+		var draft = TryBuildDraft(saveAsNewBranch);
+		if (draft is null) return;
+
+		if (Context.SaveAdvancedEditAsync is not { } saveAdvanced)
+		{
+			_errors.Add(Loc["chatview.advanced.error_capability_missing"]);
+			return;
+		}
+
+		_saving = true;
+		MessageEditResult result;
+		try
+		{
+			result = await saveAdvanced(Message, draft, saveAsNewBranch);
+		}
+		catch (Exception ex)
+		{
+			// 宿主契约要求以结果返回失败；抛出异常说明宿主实现违约，记录完整错误并提示用户，不能静默。
+			Logger.LogError(ex,
+				"[ChatMessageAdvancedEditor] SaveAdvancedEditAsync threw for message {MessageId} (new branch: {NewBranch}).",
+				Message.Id, saveAsNewBranch);
+			_saving = false;
+			await PopupService.ShowAsync(Loc["chat.edit_failed_generic"], Loc["chat.edit_failed_title"]);
+			return;
+		}
+
+		_saving = false;
+
+		if (!result.Success || result.Message is null)
+		{
+			Logger.LogWarning(
+				"[ChatMessageAdvancedEditor] Saving advanced edit for message {MessageId} failed: {ErrorCode} {ErrorMessage}",
+				Message.Id, result.ErrorCode, result.ErrorMessage);
+			await PopupService.ShowAsync(
+				string.IsNullOrEmpty(result.ErrorMessage) ? Loc["chat.edit_failed_generic"] : result.ErrorMessage!,
+				Loc["chat.edit_failed_title"]);
+			return;
+		}
+
+		await OnSaved.InvokeAsync();
+	}
+
+	private MessageEditDraft? TryBuildDraft(bool saveAsNewBranch)
+	{
+		Guid id = Message.Id;
+		if (!saveAsNewBranch)
+		{
+			if (string.IsNullOrWhiteSpace(_idText) || !Guid.TryParse(_idText.Trim(), out id) || id == Guid.Empty)
+				_errors.Add(Loc["chatview.advanced.error_id"]);
+			else if (id != Message.Id && Context.Chat.FindMessage(id) is not null)
+				_errors.Add(Loc["chatview.advanced.error_id_duplicate"]);
+		}
+
+		if (string.IsNullOrWhiteSpace(_sender))
+			_errors.Add(Loc["chatview.advanced.error_sender"]);
+
+		if (!DateTime.TryParse(_timestampText, CultureInfo.InvariantCulture,
+				DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out var timestamp))
+			_errors.Add(Loc["chatview.advanced.error_timestamp"]);
+
+		var toolCalls = new List<ToolCall>(_toolCalls.Count);
+		for (int i = 0; i < _toolCalls.Count; i++)
+		{
+			var call = _toolCalls[i];
+			if (string.IsNullOrWhiteSpace(call.name))
+				_errors.Add(Loc.Format("chatview.advanced.error_tool_name", i + 1));
+			if (string.IsNullOrWhiteSpace(call.id))
+				_errors.Add(Loc.Format("chatview.advanced.error_tool_id", i + 1));
+			if (!string.IsNullOrWhiteSpace(call.arguments))
+			{
+				try
+				{
+					JToken.Parse(call.arguments);
+				}
+				catch (JsonException ex)
+				{
+					_errors.Add(Loc.Format("chatview.advanced.error_tool_arguments", i + 1, ex.Message));
+				}
+			}
+
+			toolCalls.Add(new ToolCall
+			{
+				name = call.name,
+				id = call.id,
+				arguments = call.arguments,
+				index = call.index
+			});
+		}
+
+		var metadata = ParseJsonObject(_metadataJson, "Metadata", allowEmpty: false);
+		var customProperties = ParseJsonObject(_customPropertiesJson, "CustomProperties", allowEmpty: true);
+		var providerData = ParseProviderData(_providerDataJson);
+		var generationMetadata = ParseJsonObject(_generationMetadataJson, "GenerationMetadata", allowEmpty: true);
+
+		if (_errors.Count > 0) return null;
+
+		var draft = new MessageEditDraft
+		{
+			Id = id,
+			Sender = _sender,
+			Timestamp = timestamp,
+			Content = _content ?? string.Empty,
+			Thinking = string.IsNullOrEmpty(_thinking) ? null : _thinking,
+			ApiMessageId = string.IsNullOrEmpty(_apiMessageId) ? null : _apiMessageId,
+			ToolCalls = toolCalls.Count == 0 ? null : toolCalls,
+			Images = _images.Count == 0
+				? null
+				: _images.Select(image => new MessageImage
+				{
+					MimeType = image.MimeType,
+					Base64 = image.Base64,
+					FileName = image.FileName
+				}).ToList(),
+			CustomProperties = customProperties,
+			ProviderData = providerData,
+			GenerationMetadata = generationMetadata,
+			Metadata = metadata ?? new Dictionary<string, object>()
+		};
+
+		if (MessageEditDraftValidator.Validate(draft, Context.Chat, Message, saveAsNewBranch) is { } invalid)
+		{
+			_errors.Add(Loc.Format("chatview.advanced.error_invalid_draft", invalid));
+			return null;
+		}
+
+		return draft;
+	}
+
+	private Dictionary<string, object>? ParseJsonObject(string json, string label, bool allowEmpty)
+	{
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			if (allowEmpty) return null;
+			_errors.Add(Loc.Format("chatview.advanced.error_json_required", label));
+			return null;
+		}
+
+		try
+		{
+			var token = JToken.Parse(json);
+			if (token is not JObject obj)
+			{
+				_errors.Add(Loc.Format("chatview.advanced.error_json_object", label));
+				return null;
+			}
+
+			return obj.ToObject<Dictionary<string, object>>() ?? new Dictionary<string, object>();
+		}
+		catch (JsonException ex)
+		{
+			_errors.Add(Loc.Format("chatview.advanced.error_json", label, ex.Message));
+			return null;
+		}
+	}
+
+	private Dictionary<string, string>? ParseProviderData(string json)
+	{
+		if (string.IsNullOrWhiteSpace(json)) return null;
+
+		try
+		{
+			var token = JToken.Parse(json);
+			if (token is not JObject obj)
+			{
+				_errors.Add(Loc.Format("chatview.advanced.error_json_object", "ProviderData"));
+				return null;
+			}
+
+			var result = new Dictionary<string, string>();
+			foreach (var property in obj.Properties())
+			{
+				if (property.Value.Type != JTokenType.String)
+				{
+					_errors.Add(Loc.Format("chatview.advanced.error_provider_data_value", property.Name));
+					return null;
+				}
+
+				result[property.Name] = property.Value.Value<string>() ?? string.Empty;
+			}
+
+			return result;
+		}
+		catch (JsonException ex)
+		{
+			_errors.Add(Loc.Format("chatview.advanced.error_json", "ProviderData", ex.Message));
+			return null;
+		}
+	}
+
+	private string FormatGuid(Guid? id)
+		=> id is Guid value ? value.ToString() : Loc["chatview.advanced.tree_none"];
+
+	private string FormatChildren()
+		=> Message.Children.Count == 0
+			? Loc["chatview.advanced.tree_none"]
+			: string.Join(", ", Message.Children);
+}

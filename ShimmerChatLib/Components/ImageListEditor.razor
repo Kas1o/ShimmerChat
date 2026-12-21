@@ -321,6 +321,13 @@
         return array.ToString(Formatting.None);
     }
 
+    /// <summary>把消息图像列表序列化为本编辑器使用的 JSON 形式，供高级消息编辑等复用。</summary>
+    public static string SerializeImages(IReadOnlyList<MessageImage> images) => Serialize(images);
+
+    /// <summary>解析本编辑器使用的图像 JSON 形式；失败时保留具体原因。</summary>
+    public static bool TryParseImages(string? json, out List<MessageImage> images, out string? error)
+        => TryParse(json, out images, out error);
+
     /// <summary>
     /// 解析图像 JSON：兼容 base64 字符串、data URL 与对象形式（base64 或 fileName），
     /// 与 AdvancedFragmentNode 的输入保持一致。

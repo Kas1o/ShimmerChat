@@ -143,6 +143,8 @@
 		DeleteMessagesAsync = DeleteMessages,
 		DeleteMessagesFromAsync = DeleteMessagesFrom,
 		SelectBranchAsync = SelectBranchAsync,
+		SaveEditAsBranchAsync = SaveEditAsBranchAsync,
+		SaveAdvancedEditAsync = SaveAdvancedEditAsync,
 		RegenerateFromAsync = RegenerateFromMessage,
 		ContinueFromAsync = ContinueFromMessage,
 		RenameAsync = RenameChatAsync,
@@ -333,6 +335,100 @@
 			await popupService.ShowAsync(ex.Message, Loc["chat.branch_switch_failed"]);
 		}
 	}
+
+	/// <summary>
+	/// 把消息的编辑内容保存为新的同级分支（版本）：原消息及其子树不变，新分支成为当前活动分支。
+	/// 失败时返回明确的错误码与本地化信息，由界面提示用户；不静默失败。
+	/// </summary>
+	async Task<MessageEditResult> SaveEditAsBranchAsync(Message source, string content, string? thinking)
+	{
+		if (chat == null || source == null || !ReferenceEquals(chat.FindMessage(source.Id), source))
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Rejected edit branch: message {MessageId} is not in chat {ChatGuid}.",
+				source?.Id, ChatGuid);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.InvalidSource, Loc["chat.edit_invalid_source"]);
+		}
+
+		if (sessionService.GetSession(ChatGuid) is { IsActive: true } || source.IsGenerating)
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Edit branch for message {MessageId} ignored while generation is active.",
+				source.Id);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.GenerationActive, Loc["chat.edit_generation_active"]);
+		}
+
+		Message branch;
+		try
+		{
+			branch = chat.AddEditedBranch(messageStore, source, content, thinking);
+		}
+		catch (Exception ex)
+		{
+			logger.LogError(ex, "[AgentChatPage] Failed to save message {MessageId} as a new branch.", source.Id);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.StorageFailure, Loc.Format("chat.edit_failed", ex.Message));
+		}
+
+		GetDirty();
+		await Refresh();
+		return MessageEditResult.Ok(branch);
+	}
+
+	/// <summary>
+	/// 高级编辑：就地保存完整消息状态（可改 Id），或保存为新的同级分支（忽略草稿 Id 并分配新 Id）。
+	/// 失败时返回明确的错误码与本地化信息，由界面提示用户；不静默失败。
+	/// </summary>
+	async Task<MessageEditResult> SaveAdvancedEditAsync(Message source, MessageEditDraft draft, bool saveAsNewBranch)
+	{
+		if (chat == null || source == null || !ReferenceEquals(chat.FindMessage(source.Id), source))
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Rejected advanced edit: message {MessageId} is not in chat {ChatGuid}.",
+				source?.Id, ChatGuid);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.InvalidSource, Loc["chat.edit_invalid_source"]);
+		}
+
+		if (sessionService.GetSession(ChatGuid) is { IsActive: true } || source.IsGenerating)
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Advanced edit for message {MessageId} ignored while generation is active.",
+				source.Id);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.GenerationActive, Loc["chat.edit_generation_active"]);
+		}
+
+		if (MessageEditDraftValidator.Validate(draft, chat, source, saveAsNewBranch) is { } invalid)
+		{
+			logger.LogWarning(
+				"[AgentChatPage] Rejected advanced edit for message {MessageId}: {Reason}",
+				source.Id, invalid);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.InvalidDraft, Loc.Format("chat.edit_invalid_draft", invalid));
+		}
+
+		try
+		{
+			var edited = saveAsNewBranch
+				? chat.AddEditedBranch(messageStore, source, draft)
+				: chat.ApplyMessageEdit(messageStore, source, draft);
+			GetDirty();
+			await Refresh();
+			return MessageEditResult.Ok(edited);
+		}
+		catch (Exception ex)
+		{
+			logger.LogError(ex,
+				"[AgentChatPage] Failed to save advanced edit for message {MessageId} (new branch: {NewBranch}).",
+				source.Id, saveAsNewBranch);
+			return MessageEditResult.Fail(
+				MessageEditErrorCodes.StorageFailure, Loc.Format("chat.edit_failed", ex.Message));
+		}
+	}
+
 	async Task RegenerateFromMessage(Message message)
 	{
 		if (chat == null) return;

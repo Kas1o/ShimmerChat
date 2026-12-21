@@ -4,7 +4,9 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
+using SharperLLM.API;
 using ShimmerChatLib.Interface;
+using ShimmerChatLib.ChatView;
 using SharperLLM.Util;
 
 namespace ShimmerChatLib
@@ -314,6 +316,373 @@ namespace ShimmerChatLib
             }
 
             _allMessages[branch.Id] = branch;
+            RebuildActivePath();
+            UpdateSummaryFromActivePath();
+        }
+
+        /// <summary>
+        /// 以 <paramref name="source"/> 为模板创建一条应用编辑内容的新同级分支并选中，然后持久化新分支与父节点。
+        /// 原节点及其子树保持不变；新分支是叶子节点（分支是替代关系，不继承后续消息），
+        /// 除正文与思考外的消息状态（工具调用、图片附件、Metadata 等）从原节点完整复制。
+        /// 持久化失败时回滚内存中的树修改并重新抛出异常，由调用方返回明确的失败结果。
+        /// </summary>
+        public Message AddEditedBranch(IMessageStoreService messageStore, Message source, string content, string? thinking)
+        {
+            ArgumentNullException.ThrowIfNull(content);
+            var draft = MessageEditDraft.FromMessage(source);
+            draft.Content = content;
+            draft.Thinking = thinking;
+            return AddEditedBranch(messageStore, source, draft);
+        }
+
+        /// <summary>
+        /// 以 <paramref name="source"/> 为模板创建一条应用高级编辑草稿的新同级分支并选中，然后持久化。
+        /// 新分支总是获得新的 Id（忽略草稿中的 <see cref="MessageEditDraft.Id"/>），且是叶子节点。
+        /// 原节点及其子树保持不变。持久化失败时回滚内存中的树修改并重新抛出异常。
+        /// </summary>
+        public Message AddEditedBranch(IMessageStoreService messageStore, Message source, MessageEditDraft draft)
+        {
+            ArgumentNullException.ThrowIfNull(messageStore);
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(draft);
+            EnsureEditableSource(source);
+
+            var branch = source.CloneNode(preserveId: false);
+            ApplyEditDraft(branch, draft);
+
+            Guid? previousActive = source.ParentId is Guid parentId && _allMessages.TryGetValue(parentId, out var parent)
+                ? parent.ActiveChildId
+                : ActiveRootMessageId;
+
+            AddBranch(source, branch);
+            try
+            {
+                SaveMessage(messageStore, branch);
+            }
+            catch
+            {
+                RollbackAddedBranch(source, branch, previousActive);
+                TryDeleteStoredMessage(messageStore, branch);
+                throw;
+            }
+
+            return branch;
+        }
+
+        /// <summary>
+        /// 就地应用高级编辑草稿（可同时修改 Id）。修改 Id 时同步重映射父节点/根列表/子节点的引用，
+        /// 并把存储中的旧 Id 记录替换为新记录；其它字段通过 <see cref="SaveMessage"/> 落库。
+        /// 树结构字段不在草稿中，不会被修改。持久化失败时回滚内存与已写入的存储并重新抛出异常。
+        /// </summary>
+        public Message ApplyMessageEdit(IMessageStoreService messageStore, Message source, MessageEditDraft draft)
+        {
+            ArgumentNullException.ThrowIfNull(messageStore);
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(draft);
+            EnsureEditableSource(source);
+            if (draft.Id == Guid.Empty)
+                throw new ArgumentException("Message Id must not be empty.", nameof(draft));
+            if (draft.Id != source.Id && _allMessages.ContainsKey(draft.Id))
+                throw new InvalidOperationException($"Message '{draft.Id}' already exists in chat '{Guid}'.");
+
+            var oldId = source.Id;
+            var newId = draft.Id;
+            var snapshot = CaptureEditSnapshot(source);
+
+            try
+            {
+                ApplyEditDraft(source, draft);
+                if (newId != oldId)
+                    RemapMessageId(source, oldId, newId);
+                UpdateSummaryFromActivePath();
+
+                SaveMessage(messageStore, source);
+                if (newId != oldId)
+                {
+                    foreach (var childId in snapshot.Children)
+                        messageStore.UpdateMessage(Guid, _allMessages[childId]);
+                    messageStore.DeleteMessage(Guid, snapshot.State);
+                }
+            }
+            catch
+            {
+                RestoreEditSnapshot(source, snapshot);
+                TryRestoreStoreAfterEditFailure(messageStore, source, snapshot, newId);
+                throw;
+            }
+
+            return source;
+        }
+
+        private void EnsureEditableSource(Message source)
+        {
+            if (!_allMessages.TryGetValue(source.Id, out var existing) || !ReferenceEquals(existing, source))
+                throw new InvalidOperationException($"Message '{source.Id}' is not in chat '{Guid}'.");
+            if (source.IsGenerating)
+                throw new InvalidOperationException(
+                    $"Message '{source.Id}' is still generating and cannot be edited.");
+        }
+
+        private static void ApplyEditDraft(Message target, MessageEditDraft draft)
+        {
+            target.sender = draft.Sender;
+            target.timestamp = draft.Timestamp;
+            target.Content = draft.Content;
+            target.Thinking = draft.Thinking;
+            target.ApiMessageId = draft.ApiMessageId;
+            target.ToolCalls = CloneToolCalls(draft.ToolCalls);
+            target.Images = CloneMessageImages(draft.Images);
+            target.CustomProperties = draft.CustomProperties == null
+                ? null
+                : new Dictionary<string, object>(draft.CustomProperties);
+            target.ProviderData = draft.ProviderData == null
+                ? null
+                : new Dictionary<string, string>(draft.ProviderData);
+            target.GenerationMetadata = draft.GenerationMetadata == null
+                ? null
+                : new Dictionary<string, object>(draft.GenerationMetadata);
+            target.Metadata = draft.Metadata == null
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>(draft.Metadata);
+        }
+
+        private static List<ToolCall>? CloneToolCalls(List<ToolCall>? calls)
+            => calls?.Select(call => new ToolCall
+            {
+                name = call.name,
+                id = call.id,
+                arguments = call.arguments,
+                index = call.index
+            }).ToList();
+
+        private static List<MessageImage>? CloneMessageImages(List<MessageImage>? images)
+            => images?.Select(image => new MessageImage
+            {
+                MimeType = image.MimeType,
+                Base64 = image.Base64,
+                FileName = image.FileName
+            }).ToList();
+
+        private sealed class MessageEditSnapshot
+        {
+            public required Message State { get; init; }
+            public required Guid OldId { get; init; }
+            public required List<Guid> Children { get; init; }
+            public Message? Parent { get; init; }
+            public int IndexInParent { get; init; }
+            public Guid? ParentActiveChildId { get; init; }
+            public int RootIndex { get; init; }
+            public Guid? ActiveRootMessageId { get; init; }
+        }
+
+        private MessageEditSnapshot CaptureEditSnapshot(Message source)
+        {
+            Message? parent = null;
+            int indexInParent = -1;
+            Guid? parentActiveChildId = null;
+            int rootIndex = -1;
+
+            if (source.ParentId is Guid parentId)
+            {
+                if (!_allMessages.TryGetValue(parentId, out parent))
+                    throw new InvalidOperationException($"Parent message '{parentId}' is not in chat '{Guid}'.");
+                indexInParent = parent.Children.IndexOf(source.Id);
+                if (indexInParent < 0)
+                    throw new InvalidOperationException(
+                        $"Message '{source.Id}' is not listed in parent '{parentId}' children.");
+                parentActiveChildId = parent.ActiveChildId;
+            }
+            else
+            {
+                rootIndex = RootMessageIds.IndexOf(source.Id);
+                if (rootIndex < 0)
+                    throw new InvalidOperationException($"Message '{source.Id}' is not a root branch of chat '{Guid}'.");
+            }
+
+            foreach (var childId in source.Children)
+            {
+                if (!_allMessages.ContainsKey(childId))
+                    throw new InvalidOperationException(
+                        $"Message '{source.Id}' references missing child '{childId}' in chat '{Guid}'.");
+            }
+
+            return new MessageEditSnapshot
+            {
+                State = source.CloneNode(preserveId: true),
+                OldId = source.Id,
+                Children = new List<Guid>(source.Children),
+                Parent = parent,
+                IndexInParent = indexInParent,
+                ParentActiveChildId = parentActiveChildId,
+                RootIndex = rootIndex,
+                ActiveRootMessageId = ActiveRootMessageId
+            };
+        }
+
+        private void RemapMessageId(Message source, Guid oldId, Guid newId)
+        {
+            if (!_allMessages.Remove(oldId))
+                throw new InvalidOperationException($"Message '{oldId}' is not in chat '{Guid}'.");
+            _allMessages[newId] = source;
+            source.Id = newId;
+
+            if (source.ParentId is Guid parentId)
+            {
+                if (!_allMessages.TryGetValue(parentId, out var parent))
+                    throw new InvalidOperationException($"Parent message '{parentId}' is not in chat '{Guid}'.");
+                int index = parent.Children.IndexOf(oldId);
+                if (index < 0)
+                    throw new InvalidOperationException(
+                        $"Message '{oldId}' is not listed in parent '{parentId}' children.");
+                parent.Children[index] = newId;
+                if (parent.ActiveChildId == oldId)
+                    parent.ActiveChildId = newId;
+            }
+            else
+            {
+                int index = RootMessageIds.IndexOf(oldId);
+                if (index < 0)
+                    throw new InvalidOperationException($"Message '{oldId}' is not a root branch of chat '{Guid}'.");
+                RootMessageIds[index] = newId;
+                if (ActiveRootMessageId == oldId)
+                    ActiveRootMessageId = newId;
+            }
+
+            foreach (var childId in source.Children)
+            {
+                if (!_allMessages.TryGetValue(childId, out var child))
+                    throw new InvalidOperationException(
+                        $"Message '{source.Id}' references missing child '{childId}' in chat '{Guid}'.");
+                child.ParentId = newId;
+            }
+
+            RebuildActivePath();
+        }
+
+        private void RestoreEditSnapshot(Message source, MessageEditSnapshot snapshot)
+        {
+            _allMessages.Remove(source.Id);
+            _allMessages.Remove(snapshot.OldId);
+            CopyEditableFields(source, snapshot.State);
+            _allMessages[snapshot.OldId] = source;
+
+            if (snapshot.Parent != null)
+            {
+                if (snapshot.IndexInParent >= 0 && snapshot.IndexInParent < snapshot.Parent.Children.Count)
+                    snapshot.Parent.Children[snapshot.IndexInParent] = snapshot.OldId;
+                snapshot.Parent.ActiveChildId = snapshot.ParentActiveChildId;
+            }
+            else if (snapshot.RootIndex >= 0 && snapshot.RootIndex < RootMessageIds.Count)
+            {
+                RootMessageIds[snapshot.RootIndex] = snapshot.OldId;
+                ActiveRootMessageId = snapshot.ActiveRootMessageId;
+            }
+
+            foreach (var childId in snapshot.Children)
+            {
+                if (_allMessages.TryGetValue(childId, out var child))
+                    child.ParentId = snapshot.OldId;
+            }
+
+            RebuildActivePath();
+            UpdateSummaryFromActivePath();
+        }
+
+        private static void CopyEditableFields(Message target, Message snapshot)
+        {
+            target.Id = snapshot.Id;
+            target.sender = snapshot.sender;
+            target.timestamp = snapshot.timestamp;
+            target.Content = snapshot.Content;
+            target.Thinking = snapshot.Thinking;
+            target.ApiMessageId = snapshot.ApiMessageId;
+            target.ToolCalls = CloneToolCalls(snapshot.ToolCalls);
+            target.Images = CloneMessageImages(snapshot.Images);
+            target.CustomProperties = snapshot.CustomProperties == null
+                ? null
+                : new Dictionary<string, object>(snapshot.CustomProperties);
+            target.ProviderData = snapshot.ProviderData == null
+                ? null
+                : new Dictionary<string, string>(snapshot.ProviderData);
+            target.GenerationMetadata = snapshot.GenerationMetadata == null
+                ? null
+                : new Dictionary<string, object>(snapshot.GenerationMetadata);
+            target.Metadata = new Dictionary<string, object>(snapshot.Metadata);
+        }
+
+        private void TryRestoreStoreAfterEditFailure(
+            IMessageStoreService messageStore, Message source, MessageEditSnapshot snapshot, Guid attemptedId)
+        {
+            if (attemptedId != snapshot.OldId)
+            {
+                var newRecord = new Message
+                {
+                    Id = attemptedId,
+                    sender = source.sender,
+                    timestamp = source.timestamp
+                };
+                TryStoreAction(messageStore,
+                    () => messageStore.DeleteMessage(Guid, newRecord),
+                    "delete the new record", attemptedId);
+            }
+
+            TryStoreAction(messageStore,
+                () => messageStore.UpdateMessage(Guid, source),
+                "restore the original record", snapshot.OldId);
+
+            if (snapshot.Parent != null)
+            {
+                TryStoreAction(messageStore,
+                    () => messageStore.UpdateMessage(Guid, snapshot.Parent),
+                    "restore the parent record", snapshot.Parent.Id);
+            }
+
+            if (attemptedId != snapshot.OldId)
+            {
+                foreach (var childId in snapshot.Children)
+                {
+                    if (_allMessages.TryGetValue(childId, out var child))
+                        TryStoreAction(messageStore,
+                            () => messageStore.UpdateMessage(Guid, child),
+                            "restore the child record", child.Id);
+                }
+            }
+        }
+
+        private void TryStoreAction(IMessageStoreService messageStore, Action action, string what, Guid messageId)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex,
+                    "[Chat] Failed to {Action} for message {MessageId} while rolling back a failed edit in chat {ChatGuid}.",
+                    what, messageId, Guid);
+            }
+        }
+
+        private void TryDeleteStoredMessage(IMessageStoreService messageStore, Message message)
+        {
+            TryStoreAction(messageStore,
+                () => messageStore.DeleteMessage(Guid, message),
+                "delete the branch record", message.Id);
+        }
+
+        private void RollbackAddedBranch(Message source, Message branch, Guid? previousActive)
+        {
+            _allMessages.Remove(branch.Id);
+            if (source.ParentId is Guid parentId && _allMessages.TryGetValue(parentId, out var parent))
+            {
+                parent.Children.Remove(branch.Id);
+                parent.ActiveChildId = previousActive;
+            }
+            else
+            {
+                RootMessageIds.Remove(branch.Id);
+                ActiveRootMessageId = previousActive;
+            }
             RebuildActivePath();
             UpdateSummaryFromActivePath();
         }

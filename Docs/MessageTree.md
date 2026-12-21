@@ -22,7 +22,22 @@
 - `Chat.AddBranch(source, branch)`：为 `source` 创建同级空节点并选中，旧节点与原分支子树保持不变。
   界面目前只对 AI 消息暴露“重新生成”入口；模型层支持任意节点分叉。
 - `Chat.SelectBranch(message)`：切换某消息在其父节点（或根）下的选中分支，并重建活动路径。
-- 编辑、续写只修改目标节点本身，不创建新节点。
+- 普通消息编辑表单提供“保存”和“保存为新分支”两个入口：保存（就地编辑）与续写只修改目标节点本身，
+  不创建新节点。同一消息操作条另有“高级编辑”入口（见下），与普通编辑并存。
+- `Chat.AddEditedBranch(messageStore, source, content, thinking)`：消息编辑的“保存为新分支”。
+  以 `source` 为模板克隆一条新节点（新 Id，`Content`/`Thinking` 取编辑后的值，其余消息状态
+  如工具调用、图片附件、Metadata 原样复制），作为同级分支追加到分支组末尾并选中；
+  原节点及其子树完全不变。新分支是叶子节点（分支是替代关系，不继承 `source` 的后续子节点），
+  后续消息仍留在原分支下，可通过分支导航切回。持久化失败时回滚内存中的树修改并重新抛出异常，
+  由调用方返回明确失败结果。
+- 高级编辑（内置界面的“高级编辑”入口，与普通编辑并存）提交 `MessageEditDraft` 完整快照：
+  - `Chat.AddEditedBranch(messageStore, source, draft)` 与上面语义相同，但应用草稿中的全部可编辑字段，
+    且总是分配新 Id（忽略草稿 Id）。
+  - `Chat.ApplyMessageEdit(messageStore, source, draft)` 就地应用 `sender`、`timestamp`、`Content`、
+    `Thinking`、`ApiMessageId`、`ToolCalls`、`Images`、`CustomProperties`、`ProviderData`、
+    `GenerationMetadata`、`Metadata`。修改 `Id` 时同步重映射父节点 `Children`/`ActiveChildId`、
+    根列表 `RootMessageIds`/`ActiveRootMessageId` 与子节点 `ParentId`，并把消息存储中的旧 Id 记录
+    替换为新记录。树结构字段不在草稿内，保持只读。持久化失败时回滚内存与已写入的存储并重新抛出异常。
 - `Chat.InsertMessageAtActiveIndex(index, message)`：在活动路径中间插入节点时，把该位置以及其后的
   分支组整体挂到新消息下；用于 Compact 锚点等场景。
 - `Chat.DeleteMessage`：删除节点并把它的子节点按顺序提升到父节点，保留后续消息。

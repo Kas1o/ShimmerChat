@@ -2,6 +2,8 @@ using FluentAssertions;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using SharperLLM.API;
+using ShimmerChatLib.ChatView;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatLib.Tests;
@@ -284,6 +286,469 @@ public class ChatTests
         root.ActiveChildId.Should().Be(child2.Id);
         chat.RootMessageIds.Should().Equal(root.Id, branchRoot.Id);
         chat.Messages.Should().Equal(root, child2);
+        chat.ValidateTree().Should().BeNull();
+    }
+
+    [Fact]
+    public void AddEditedBranch_CreatesSelectedSiblingCopyAndKeepsOriginalSubtree()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage(content: "ask");
+        var ai = NewMessage(Sender.AI, content: "original answer");
+        ai.Thinking = "original thinking";
+        ai.ToolCalls =
+        [
+            new SharperLLM.API.ToolCall { id = "c1", name = "tool", arguments = "{}" }
+        ];
+        ai.Images = [MessageImage.FromBase64("QUJD", "image/png")];
+        ai.Metadata["source"] = "test";
+        ai.ApiMessageId = "api-1";
+        var followUp = NewMessage(content: "follow up");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        chat.AddMessage(followUp);
+
+        var branch = chat.AddEditedBranch(_msgStoreMock.Object, ai, "edited answer", "edited thinking");
+
+        branch.Id.Should().NotBe(ai.Id);
+        branch.ParentId.Should().Be(user.Id);
+        branch.Content.Should().Be("edited answer");
+        branch.Thinking.Should().Be("edited thinking");
+        branch.sender.Should().Be(Sender.AI);
+        branch.timestamp.Should().Be(ai.timestamp);
+        branch.ApiMessageId.Should().Be("api-1");
+        branch.ToolCalls.Should().ContainSingle(call => call.id == "c1");
+        branch.ToolCalls.Should().NotBeSameAs(ai.ToolCalls);
+        branch.Images.Should().ContainSingle();
+        branch.Images.Should().NotBeSameAs(ai.Images);
+        branch.Metadata["source"].Should().Be("test");
+        branch.Metadata.Should().NotBeSameAs(ai.Metadata);
+        branch.Children.Should().BeEmpty();
+        branch.ActiveChildId.Should().BeNull();
+
+        // 原消息及其后续链完全不受影响
+        ai.Content.Should().Be("original answer");
+        ai.Thinking.Should().Be("original thinking");
+        ai.Children.Should().Equal(followUp.Id);
+        followUp.ParentId.Should().Be(ai.Id);
+
+        user.Children.Should().Equal(ai.Id, branch.Id);
+        user.ActiveChildId.Should().Be(branch.Id);
+        chat.Messages.Should().Equal(user, branch);
+        chat.FindMessage(followUp.Id).Should().BeSameAs(followUp);
+        chat.TotalMessageCount.Should().Be(4);
+        chat.ValidateTree().Should().BeNull();
+
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, branch), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, user), Times.Once);
+    }
+
+    [Fact]
+    public void AddEditedBranch_AtRoot_AppendsRootSiblingAndSelectsIt()
+    {
+        var chat = new Chat { Name = "Test" };
+        var greeting1 = NewMessage(Sender.AI, "hi");
+        var greeting2 = NewMessage(Sender.AI, "hello");
+        var followUp = NewMessage(content: "after");
+        chat.AddMessage(greeting1);
+        chat.AddMessage(followUp);
+        chat.AddBranch(greeting1, greeting2);
+
+        var branch = chat.AddEditedBranch(_msgStoreMock.Object, greeting2, "edited hello", "thinking");
+
+        chat.RootMessageIds.Should().Equal(greeting1.Id, greeting2.Id, branch.Id);
+        chat.ActiveRootMessageId.Should().Be(branch.Id);
+        chat.Messages.Should().Equal(branch);
+        chat.FindMessage(followUp.Id).Should().BeSameAs(followUp);
+        greeting1.Children.Should().Equal(followUp.Id);
+        chat.ValidateTree().Should().BeNull();
+
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, branch), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, It.IsAny<Message>()), Times.Never);
+    }
+
+    [Fact]
+    public void AddEditedBranch_RejectsMessageFromAnotherChat()
+    {
+        var chat = new Chat { Name = "Test" };
+        var source = NewMessage();
+        chat.AddMessage(source);
+        var foreign = NewMessage();
+
+        var act = () => chat.AddEditedBranch(_msgStoreMock.Object, foreign, "edited", null);
+
+        act.Should().Throw<InvalidOperationException>();
+        chat.Messages.Should().Equal(source);
+        chat.TotalMessageCount.Should().Be(1);
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void AddEditedBranch_RejectsGeneratingSource()
+    {
+        var chat = new Chat { Name = "Test" };
+        var source = NewMessage(Sender.AI, "partial");
+        chat.AddMessage(source);
+        source.GenerationState = MessageGenerationState.Generating;
+
+        var act = () => chat.AddEditedBranch(_msgStoreMock.Object, source, "edited", null);
+
+        act.Should().Throw<InvalidOperationException>();
+        chat.Messages.Should().Equal(source);
+        source.Content.Should().Be("partial");
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void AddEditedBranch_StorageFailure_RollsBackTreeAndRethrows()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage(content: "q");
+        var ai = NewMessage(Sender.AI, "original");
+        var followUp = NewMessage(content: "next");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        chat.AddMessage(followUp);
+        _msgStoreMock.Setup(m => m.InsertMessage(chat.Guid, It.IsAny<Message>()))
+            .Throws(new IOException("disk full"));
+
+        var act = () => chat.AddEditedBranch(_msgStoreMock.Object, ai, "edited", "thinking");
+
+        act.Should().Throw<IOException>().WithMessage("disk full");
+        user.Children.Should().Equal(ai.Id);
+        user.ActiveChildId.Should().Be(ai.Id);
+        ai.Content.Should().Be("original");
+        chat.Messages.Should().Equal(user, ai, followUp);
+        chat.TotalMessageCount.Should().Be(3);
+        chat.LastMessagePreview.Should().Be("next");
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, It.IsAny<Message>()), Times.Once);
+    }
+
+    [Fact]
+    public void AddEditedBranch_ParentUpdateFailure_RollsBackAndDeletesInsertedBranch()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage(content: "q");
+        var ai = NewMessage(Sender.AI, "original");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+
+        Message? inserted = null;
+        _msgStoreMock.Setup(m => m.InsertMessage(chat.Guid, It.IsAny<Message>()))
+            .Callback<Guid, Message>((_, message) => inserted = message);
+        _msgStoreMock.Setup(m => m.UpdateMessage(chat.Guid, user))
+            .Throws(new IOException("parent write failed"));
+
+        var act = () => chat.AddEditedBranch(_msgStoreMock.Object, ai, "edited", null);
+
+        act.Should().Throw<IOException>().WithMessage("parent write failed");
+        inserted.Should().NotBeNull();
+        inserted!.Content.Should().Be("edited");
+        user.Children.Should().Equal(ai.Id);
+        user.ActiveChildId.Should().Be(ai.Id);
+        chat.Messages.Should().Equal(user, ai);
+        chat.TotalMessageCount.Should().Be(2);
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, inserted), Times.Once);
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_UpdatesAllEditableFieldsAndPersists()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "original");
+        ai.Thinking = "old thinking";
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        _msgStoreMock.Setup(m => m.GetMessage(chat.Guid, ai.Id)).Returns(ai);
+
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Sender = Sender.ToolResult;
+        draft.Timestamp = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Local);
+        draft.Content = "edited content";
+        draft.Thinking = "edited thinking";
+        draft.ApiMessageId = "api-9";
+        draft.ToolCalls =
+        [
+            new ToolCall { name = "tool", id = "call-1", arguments = "{\"a\":1}", index = 2 }
+        ];
+        draft.Images = [MessageImage.FromBase64("QUJD", "image/png")];
+        draft.CustomProperties = new Dictionary<string, object> { ["cp"] = 1 };
+        draft.ProviderData = new Dictionary<string, string> { ["p"] = "v" };
+        draft.GenerationMetadata = new Dictionary<string, object> { ["g"] = true };
+        draft.Metadata = new Dictionary<string, object> { ["m"] = "value" };
+
+        var result = chat.ApplyMessageEdit(_msgStoreMock.Object, ai, draft);
+
+        result.Should().BeSameAs(ai);
+        ai.sender.Should().Be(Sender.ToolResult);
+        ai.timestamp.Should().Be(draft.Timestamp);
+        ai.Content.Should().Be("edited content");
+        ai.Thinking.Should().Be("edited thinking");
+        ai.ApiMessageId.Should().Be("api-9");
+        ai.ToolCalls.Should().ContainSingle(call =>
+            call.name == "tool" && call.id == "call-1" && call.index == 2);
+        ai.ToolCalls.Should().NotBeSameAs(draft.ToolCalls);
+        ai.Images.Should().ContainSingle(image => image.Base64 == "QUJD");
+        ai.Images.Should().NotBeSameAs(draft.Images);
+        ai.CustomProperties!["cp"].Should().Be(1);
+        ai.ProviderData!["p"].Should().Be("v");
+        ai.GenerationMetadata!["g"].Should().Be(true);
+        ai.Metadata["m"].Should().Be("value");
+        ai.ParentId.Should().Be(user.Id);
+        ai.Children.Should().BeEmpty();
+        chat.ValidateTree().Should().BeNull();
+
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, ai), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, user), Times.Once);
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, It.IsAny<Message>()), Times.Never);
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_ChangingIdRemapsTreeAndPersists()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "answer");
+        var follow = NewMessage("user", "next");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        chat.AddMessage(follow);
+        var oldId = ai.Id;
+        var newId = Guid.NewGuid();
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Id = newId;
+        draft.Content = "edited answer";
+
+        var result = chat.ApplyMessageEdit(_msgStoreMock.Object, ai, draft);
+
+        result.Id.Should().Be(newId);
+        chat.FindMessage(oldId).Should().BeNull();
+        chat.FindMessage(newId).Should().BeSameAs(ai);
+        user.Children.Should().Equal(newId);
+        user.ActiveChildId.Should().Be(newId);
+        follow.ParentId.Should().Be(newId);
+        ai.Children.Should().Equal(follow.Id);
+        ai.Content.Should().Be("edited answer");
+        chat.Messages.Should().Equal(user, ai, follow);
+        chat.TotalMessageCount.Should().Be(3);
+        chat.ValidateTree().Should().BeNull();
+
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, ai), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, user), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, follow), Times.Once);
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, It.Is<Message>(m => m.Id == oldId)), Times.Once);
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_ChangingRootIdRemapsRootListAndPersists()
+    {
+        var chat = new Chat { Name = "Test" };
+        var root = NewMessage(Sender.AI, "greeting");
+        var child = NewMessage("user", "hi");
+        chat.AddMessage(root);
+        chat.AddMessage(child);
+        var oldId = root.Id;
+        var newId = Guid.NewGuid();
+        var draft = MessageEditDraft.FromMessage(root);
+        draft.Id = newId;
+
+        chat.ApplyMessageEdit(_msgStoreMock.Object, root, draft);
+
+        chat.RootMessageIds.Should().Equal(newId);
+        chat.ActiveRootMessageId.Should().Be(newId);
+        root.Id.Should().Be(newId);
+        child.ParentId.Should().Be(newId);
+        chat.Messages.Should().Equal(root, child);
+        chat.ValidateTree().Should().BeNull();
+
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, root), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, child), Times.Once);
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, It.Is<Message>(m => m.Id == oldId)), Times.Once);
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_DuplicateId_RejectsWithoutMutation()
+    {
+        var chat = new Chat { Name = "Test" };
+        var first = NewMessage("user", "first");
+        var second = NewMessage("user", "second");
+        chat.AddMessage(first);
+        chat.AddMessage(second);
+        var draft = MessageEditDraft.FromMessage(second);
+        draft.Id = first.Id;
+        draft.Content = "changed";
+
+        var act = () => chat.ApplyMessageEdit(_msgStoreMock.Object, second, draft);
+
+        act.Should().Throw<InvalidOperationException>();
+        second.Id.Should().NotBe(first.Id);
+        second.Content.Should().Be("second");
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_EmptyId_RejectsWithoutMutation()
+    {
+        var chat = new Chat { Name = "Test" };
+        var message = NewMessage();
+        chat.AddMessage(message);
+        var draft = MessageEditDraft.FromMessage(message);
+        draft.Id = Guid.Empty;
+        draft.Content = "changed";
+
+        var act = () => chat.ApplyMessageEdit(_msgStoreMock.Object, message, draft);
+
+        act.Should().Throw<ArgumentException>();
+        message.Content.Should().Be("x");
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_StorageFailure_RollsBackFields()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "original");
+        ai.Thinking = "old thinking";
+        ai.Metadata["m"] = "old";
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        _msgStoreMock.Setup(m => m.GetMessage(chat.Guid, ai.Id)).Returns(ai);
+        _msgStoreMock.Setup(m => m.UpdateMessage(chat.Guid, user))
+            .Throws(new IOException("parent write failed"));
+
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Content = "edited";
+        draft.Thinking = "edited thinking";
+        draft.Sender = Sender.ToolResult;
+        draft.Metadata = new Dictionary<string, object> { ["m"] = "new" };
+
+        var act = () => chat.ApplyMessageEdit(_msgStoreMock.Object, ai, draft);
+
+        act.Should().Throw<IOException>().WithMessage("parent write failed");
+        ai.sender.Should().Be(Sender.AI);
+        ai.Content.Should().Be("original");
+        ai.Thinking.Should().Be("old thinking");
+        ai.Metadata["m"].Should().Be("old");
+        chat.Messages.Should().Equal(user, ai);
+        chat.ValidateTree().Should().BeNull();
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_ChangingId_StorageFailure_RollsBackIdAndTree()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "answer");
+        var follow = NewMessage("user", "next");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        chat.AddMessage(follow);
+        var oldId = ai.Id;
+        var newId = Guid.NewGuid();
+        _msgStoreMock.Setup(m => m.InsertMessage(chat.Guid, It.IsAny<Message>()))
+            .Throws(new IOException("disk full"));
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Id = newId;
+        draft.Content = "edited";
+
+        var act = () => chat.ApplyMessageEdit(_msgStoreMock.Object, ai, draft);
+
+        act.Should().Throw<IOException>().WithMessage("disk full");
+        ai.Id.Should().Be(oldId);
+        chat.FindMessage(oldId).Should().BeSameAs(ai);
+        chat.FindMessage(newId).Should().BeNull();
+        user.Children.Should().Equal(oldId);
+        user.ActiveChildId.Should().Be(oldId);
+        follow.ParentId.Should().Be(oldId);
+        ai.Content.Should().Be("answer");
+        chat.Messages.Should().Equal(user, ai, follow);
+        chat.ValidateTree().Should().BeNull();
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, It.Is<Message>(m => m.Id == newId)), Times.Once);
+    }
+
+    [Fact]
+    public void ApplyMessageEdit_ChangingId_DeleteOldFailure_RollsBackAndCompensates()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "answer");
+        var follow = NewMessage("user", "next");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        chat.AddMessage(follow);
+        var oldId = ai.Id;
+        var newId = Guid.NewGuid();
+        _msgStoreMock.Setup(m => m.DeleteMessage(chat.Guid, It.Is<Message>(m => m.Id == oldId)))
+            .Throws(new IOException("delete failed"));
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Id = newId;
+        draft.Content = "edited";
+
+        var act = () => chat.ApplyMessageEdit(_msgStoreMock.Object, ai, draft);
+
+        act.Should().Throw<IOException>().WithMessage("delete failed");
+        ai.Id.Should().Be(oldId);
+        chat.FindMessage(oldId).Should().BeSameAs(ai);
+        chat.FindMessage(newId).Should().BeNull();
+        user.Children.Should().Equal(oldId);
+        follow.ParentId.Should().Be(oldId);
+        ai.Content.Should().Be("answer");
+        chat.ValidateTree().Should().BeNull();
+        // 失败后尝试删除新记录并恢复旧记录
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, It.Is<Message>(m => m.Id == newId)), Times.Once);
+        _msgStoreMock.Verify(m => m.UpdateMessage(chat.Guid, It.Is<Message>(m => m.Id == oldId)), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public void AddEditedBranch_WithDraft_OverridesAllFieldsAndIgnoresDraftId()
+    {
+        var chat = new Chat { Name = "Test" };
+        var user = NewMessage("user", "q");
+        var ai = NewMessage(Sender.AI, "original");
+        chat.AddMessage(user);
+        chat.AddMessage(ai);
+        var draft = MessageEditDraft.FromMessage(ai);
+        draft.Id = Guid.NewGuid();
+        draft.Sender = Sender.ToolResult;
+        draft.Timestamp = new DateTime(2031, 2, 3, 4, 5, 6, DateTimeKind.Local);
+        draft.Content = "edited";
+        draft.Thinking = "think";
+        draft.ApiMessageId = "api";
+        draft.ToolCalls = [new ToolCall { name = "tool", id = "call", arguments = "{}", index = 1 }];
+        draft.Images = [MessageImage.FromBase64("QUJD", "image/png")];
+        draft.Metadata = new Dictionary<string, object> { ["k"] = "v" };
+        draft.CustomProperties = new Dictionary<string, object> { ["c"] = "d" };
+        draft.ProviderData = new Dictionary<string, string> { ["p"] = "v" };
+        draft.GenerationMetadata = new Dictionary<string, object> { ["g"] = 1 };
+
+        var branch = chat.AddEditedBranch(_msgStoreMock.Object, ai, draft);
+
+        branch.Id.Should().NotBe(ai.Id);
+        branch.Id.Should().NotBe(draft.Id);
+        branch.sender.Should().Be(Sender.ToolResult);
+        branch.timestamp.Should().Be(draft.Timestamp);
+        branch.Content.Should().Be("edited");
+        branch.Thinking.Should().Be("think");
+        branch.ApiMessageId.Should().Be("api");
+        branch.ToolCalls.Should().ContainSingle(call => call.name == "tool" && call.id == "call");
+        branch.Images.Should().ContainSingle(image => image.Base64 == "QUJD");
+        branch.Metadata["k"].Should().Be("v");
+        branch.CustomProperties!["c"].Should().Be("d");
+        branch.ProviderData!["p"].Should().Be("v");
+        branch.GenerationMetadata!["g"].Should().Be(1);
+        branch.Children.Should().BeEmpty();
+
+        ai.Content.Should().Be("original");
+        ai.sender.Should().Be(Sender.AI);
+        user.Children.Should().Equal(ai.Id, branch.Id);
         chat.ValidateTree().Should().BeNull();
     }
 
