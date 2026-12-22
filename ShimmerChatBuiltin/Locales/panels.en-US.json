@@ -43,5 +43,7 @@
   "panel_example.click_me": "Click Me",
   "panel.image_generation": "Image Generation",
   "panel.image_generation.desc": "Configure multiple text-to-image endpoints (ComfyUI / A1111), workflows and generation defaults, then choose them per node",
-  "panel.memory": "Memory & Vector Store"
+  "panel.memory": "Memory & Vector Store",
+  "panel.decision_models": "Decision Models",
+  "panel.decision_models.desc": "Configure decision model protocols, endpoints, models and API keys"
 }

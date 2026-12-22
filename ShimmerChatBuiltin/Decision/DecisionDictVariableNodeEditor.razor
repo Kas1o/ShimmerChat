@@ -1,0 +1,247 @@
+@inject ILocService Loc
+
+<div class="decision-node-editor">
+    <DecisionCommonEditor Node="Node" />
+
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision_dict.variable_name.hint"]">
+            @Loc["prop.decision_dict.variable_name"]
+        </label>
+        <div class="ge-value">
+            <input class="ge-input" placeholder="@Loc["prop.decision_dict.variable_name.placeholder"]"
+                   @bind="Node.VariableName" @bind:event="oninput" />
+            <div class="decision-hint">@Loc["prop.decision_dict.variable_name.hint"]</div>
+        </div>
+    </div>
+
+    <div class="decision-section-title">@Loc["prop.decision_dict.questions"]</div>
+
+    @if (_parseError is not null)
+    {
+        <div class="decision-error" title="@_parseError">
+            @Loc.Format("node_err.decision_questions_parse_failed", _parseError)
+        </div>
+        <div class="decision-empty">@Loc["decision_editor.fix_questions_json"]</div>
+    }
+    else
+    {
+        @if (_questions.Count == 0)
+        {
+            <div class="decision-empty">@Loc["decision_editor.no_questions"]</div>
+        }
+
+        @foreach (var question in _questions)
+        {
+            <div class="decision-question-card" @key="question">
+                <div class="decision-question-head">
+                    <input class="ge-input decision-question-name" value="@question.Name"
+                           placeholder="@Loc["prop.decision_dict.question_name.placeholder"]"
+                           title="@Loc["prop.decision_dict.question_name.hint"]"
+                           @oninput="e => SetName(question, e)" />
+                    <select class="ge-select decision-question-form" value="@question.Form"
+                            @onchange="e => SetForm(question, e)">
+                        <option value="@DecisionQuestionForm.Boolean">@Loc["decision_editor.form.boolean"]</option>
+                        <option value="@DecisionQuestionForm.Choice">@Loc["decision_editor.form.choice"]</option>
+                        <option value="@DecisionQuestionForm.Score">@Loc["decision_editor.form.score"]</option>
+                    </select>
+                    <button type="button" class="decision-icon-btn"
+                            title="@Loc["decision_editor.remove_question"]"
+                            aria-label="@Loc["decision_editor.remove_question"]"
+                            @onclick="() => RemoveQuestion(question)">✕</button>
+                </div>
+
+                <div class="ge-field">
+                    <label class="ge-label">@Loc["prop.decision_dict.question_instructions"]</label>
+                    <div class="ge-value">
+                        <textarea class="ge-textarea" rows="2"
+                                  placeholder="@Loc["prop.decision_dict.question_instructions.placeholder"]"
+                                  @oninput="e => SetInstructions(question, e)">@question.Instructions</textarea>
+                    </div>
+                </div>
+
+                @if (question.Form == DecisionQuestionForm.Choice)
+                {
+                    <div class="decision-subsection">
+                        <div class="decision-subsection-title">@Loc["decision_editor.options"]</div>
+                        @foreach (var option in question.Options)
+                        {
+                            <div class="decision-line" @key="option">
+                                <input class="ge-input" value="@option.Value"
+                                       placeholder="@Loc["prop.decision_dict.option_value.placeholder"]"
+                                       title="@Loc["prop.decision_dict.option_value"]"
+                                       @oninput="e => SetOptionValue(option, e)" />
+                                <input class="ge-input" value="@option.Description"
+                                       placeholder="@Loc["prop.decision_dict.option_description.placeholder"]"
+                                       title="@Loc["prop.decision_dict.option_description"]"
+                                       @oninput="e => SetOptionDescription(option, e)" />
+                                <button type="button" class="decision-icon-btn"
+                                        title="@Loc["decision_editor.remove_option"]"
+                                        aria-label="@Loc["decision_editor.remove_option"]"
+                                        @onclick="() => RemoveOption(question, option)">✕</button>
+                            </div>
+                        }
+                        <button type="button" class="decision-add-btn" @onclick="() => AddOption(question)">
+                            + @Loc["decision_editor.add_option"]
+                        </button>
+                    </div>
+                }
+                else if (question.Form == DecisionQuestionForm.Score)
+                {
+                    <div class="decision-subsection">
+                        <div class="decision-subsection-title">@Loc["decision_editor.levels"]</div>
+                        @foreach (var level in question.Levels)
+                        {
+                            <div class="decision-line" @key="level">
+                                <input class="ge-input" value="@level.Label"
+                                       placeholder="@Loc["prop.decision_dict.level_label.placeholder"]"
+                                       title="@Loc["prop.decision_dict.level_label"]"
+                                       @oninput="e => SetLevelLabel(level, e)" />
+                                <input class="ge-input" value="@level.Description"
+                                       placeholder="@Loc["prop.decision_dict.level_description.placeholder"]"
+                                       title="@Loc["prop.decision_dict.level_description"]"
+                                       @oninput="e => SetLevelDescription(level, e)" />
+                                <button type="button" class="decision-icon-btn"
+                                        title="@Loc["decision_editor.remove_level"]"
+                                        aria-label="@Loc["decision_editor.remove_level"]"
+                                        @onclick="() => RemoveLevel(question, level)">✕</button>
+                            </div>
+                        }
+                        <button type="button" class="decision-add-btn" @onclick="() => AddLevel(question)">
+                            + @Loc["decision_editor.add_level"]
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
+        <button type="button" class="decision-add-btn" @onclick="AddQuestion">
+            + @Loc["decision_editor.add_question"]
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionDictVariableNode Node { get; set; } = default!;
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public Action<ITreeNode>? CopyMe { get; set; }
+
+    private List<DecisionQuestionDefinition> _questions = [];
+    private string? _loadedJson;
+    private string? _parseError;
+    private DecisionDictVariableNode? _lastNode;
+
+    protected override void OnParametersSet()
+    {
+        if (Node is null) return;
+        if (!ReferenceEquals(_lastNode, Node))
+        {
+            _lastNode = Node;
+            _loadedJson = null;
+        }
+        if (!string.Equals(_loadedJson, Node.QuestionsJson, StringComparison.Ordinal))
+            Reload();
+    }
+
+    private void Reload()
+    {
+        _loadedJson = Node.QuestionsJson;
+        _parseError = null;
+        if (DecisionQuestionSet.TryParse(Node.QuestionsJson, out var questions, out var error))
+            _questions = questions;
+        else
+        {
+            _questions = [];
+            _parseError = error ?? "unknown error";
+        }
+    }
+
+    private void Flush()
+    {
+        Node.QuestionsJson = DecisionQuestionSet.Serialize(_questions);
+        _loadedJson = Node.QuestionsJson;
+    }
+
+    private void AddQuestion()
+    {
+        var index = _questions.Count + 1;
+        var name = $"question_{index}";
+        while (_questions.Any(q => string.Equals(q.Name, name, StringComparison.Ordinal)))
+            name = $"question_{++index}";
+
+        _questions.Add(new DecisionQuestionDefinition { Name = name });
+        Flush();
+    }
+
+    private void RemoveQuestion(DecisionQuestionDefinition question)
+    {
+        _questions.Remove(question);
+        Flush();
+    }
+
+    private void SetName(DecisionQuestionDefinition question, ChangeEventArgs e)
+    {
+        question.Name = e.Value?.ToString() ?? "";
+        Flush();
+    }
+
+    private void SetInstructions(DecisionQuestionDefinition question, ChangeEventArgs e)
+    {
+        question.Instructions = e.Value?.ToString() ?? "";
+        Flush();
+    }
+
+    private void SetForm(DecisionQuestionDefinition question, ChangeEventArgs e)
+    {
+        if (Enum.TryParse<DecisionQuestionForm>(e.Value?.ToString(), out var form))
+            question.Form = form;
+        Flush();
+    }
+
+    private void AddOption(DecisionQuestionDefinition question)
+    {
+        question.Options.Add(new DecisionOptionDefinition());
+        Flush();
+    }
+
+    private void RemoveOption(DecisionQuestionDefinition question, DecisionOptionDefinition option)
+    {
+        question.Options.Remove(option);
+        Flush();
+    }
+
+    private void SetOptionValue(DecisionOptionDefinition option, ChangeEventArgs e)
+    {
+        option.Value = e.Value?.ToString() ?? "";
+        Flush();
+    }
+
+    private void SetOptionDescription(DecisionOptionDefinition option, ChangeEventArgs e)
+    {
+        option.Description = e.Value?.ToString() ?? "";
+        Flush();
+    }
+
+    private void AddLevel(DecisionQuestionDefinition question)
+    {
+        question.Levels.Add(new DecisionLevelDefinition());
+        Flush();
+    }
+
+    private void RemoveLevel(DecisionQuestionDefinition question, DecisionLevelDefinition level)
+    {
+        question.Levels.Remove(level);
+        Flush();
+    }
+
+    private void SetLevelLabel(DecisionLevelDefinition level, ChangeEventArgs e)
+    {
+        level.Label = e.Value?.ToString() ?? "";
+        Flush();
+    }
+
+    private void SetLevelDescription(DecisionLevelDefinition level, ChangeEventArgs e)
+    {
+        level.Description = e.Value?.ToString() ?? "";
+        Flush();
+    }
+}

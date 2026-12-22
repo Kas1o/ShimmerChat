@@ -1,0 +1,45 @@
+@inject ILocService Loc
+
+<div class="decision-node-editor">
+    <DecisionCommonEditor Node="Node" />
+
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision_bool.question.hint"]">
+            @Loc["prop.decision_bool.question"]
+        </label>
+        <div class="ge-value">
+            <textarea class="ge-textarea" rows="3"
+                      placeholder="@Loc["prop.decision_bool.question.placeholder"]"
+                      @bind="Node.Question" @bind:event="oninput"></textarea>
+            <div class="decision-hint">@Loc["prop.decision_bool.question.hint"]</div>
+        </div>
+    </div>
+
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision_bool.threshold.hint"]">
+            @Loc["prop.decision_bool.threshold"]
+        </label>
+        <div class="ge-value">
+            <input type="number" class="ge-input ge-input-num" min="0" max="1" step="0.01"
+                   @bind="Node.Threshold" />
+            <div class="decision-hint">@Loc["prop.decision_bool.threshold.hint"]</div>
+        </div>
+    </div>
+
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision_bool.variable_name.hint"]">
+            @Loc["prop.decision_bool.variable_name"]
+        </label>
+        <div class="ge-value">
+            <input class="ge-input" placeholder="@Loc["prop.decision_bool.variable_name.placeholder"]"
+                   @bind="Node.VariableName" @bind:event="oninput" />
+            <div class="decision-hint">@Loc["prop.decision_bool.variable_name.hint"]</div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionBoolVariableNode Node { get; set; } = default!;
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public Action<ITreeNode>? CopyMe { get; set; }
+}

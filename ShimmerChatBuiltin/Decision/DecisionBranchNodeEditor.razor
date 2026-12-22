@@ -1,0 +1,116 @@
+@inject ILocService Loc
+
+<div class="decision-node-editor">
+    <DecisionCommonEditor Node="Node" />
+
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision_branch.question.hint"]">
+            @Loc["prop.decision_branch.question"]
+        </label>
+        <div class="ge-value">
+            <textarea class="ge-textarea" rows="3"
+                      placeholder="@Loc["prop.decision_branch.question.placeholder"]"
+                      @bind="Node.Question" @bind:event="oninput"></textarea>
+            <div class="decision-hint">@Loc["prop.decision_branch.question.hint"]</div>
+        </div>
+    </div>
+
+    <div class="decision-section-title">@Loc["prop.decision_branch.branches"]</div>
+
+    @if (!ListsAligned)
+    {
+        <div class="decision-error">@Loc["decision_editor.broken_lists"]</div>
+    }
+    else
+    {
+        @if (Node.BranchOptionValues.Count == 0)
+        {
+            <div class="decision-empty">@Loc["decision_editor.no_branches"]</div>
+        }
+
+        @for (var index = 0; index < Node.BranchOptionValues.Count; index++)
+        {
+            var branchIndex = index;
+            var child = Node.BranchChildren[branchIndex];
+            <div class="decision-branch-card" @key="branchIndex">
+                <div class="decision-branch-head">
+                    <span class="decision-card-title">@Loc.Format("decision_editor.branch_n", branchIndex + 1)</span>
+                    <button type="button" class="decision-icon-btn" title="@Loc["decision_editor.remove_branch"]"
+                            aria-label="@Loc["decision_editor.remove_branch"]"
+                            @onclick="() => RemoveBranch(branchIndex)">✕</button>
+                </div>
+
+                <div class="ge-field">
+                    <label class="ge-label">@Loc["prop.decision_branch.option_value"]</label>
+                    <div class="ge-value">
+                        <input class="ge-input" value="@Node.BranchOptionValues[branchIndex]"
+                               placeholder="@Loc["prop.decision_branch.option_value.placeholder"]"
+                               @oninput="e => SetOptionValue(branchIndex, e)" />
+                    </div>
+                </div>
+                <div class="ge-field">
+                    <label class="ge-label">@Loc["prop.decision_branch.option_description"]</label>
+                    <div class="ge-value">
+                        <input class="ge-input" value="@Node.BranchOptionDescriptions[branchIndex]"
+                               placeholder="@Loc["prop.decision_branch.option_description.placeholder"]"
+                               @oninput="e => SetOptionDescription(branchIndex, e)" />
+                    </div>
+                </div>
+
+                <SlotEditor Label="@Loc["prop.decision_branch.child"]"
+                            SlotNode="child"
+                            Depth="Depth"
+                            OnSet="v => SetChild(branchIndex, (PreGenerationNodeWrapper?)v)"
+                            OnClear="() => SetChild(branchIndex, null)"
+                            CopyMe="CopyMe" />
+            </div>
+        }
+
+        <button type="button" class="decision-add-btn" @onclick="AddBranch">
+            + @Loc["decision_editor.add_branch"]
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionBranchNode Node { get; set; } = default!;
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public Action<ITreeNode>? CopyMe { get; set; }
+
+    private bool ListsAligned =>
+        Node.BranchOptionValues.Count == Node.BranchOptionDescriptions.Count
+        && Node.BranchOptionValues.Count == Node.BranchChildren.Count;
+
+    private void AddBranch()
+    {
+        Node.BranchOptionValues.Add("");
+        Node.BranchOptionDescriptions.Add("");
+        Node.BranchChildren.Add(null);
+    }
+
+    private void RemoveBranch(int index)
+    {
+        if (index < 0 || index >= Node.BranchOptionValues.Count) return;
+        Node.BranchOptionValues.RemoveAt(index);
+        Node.BranchOptionDescriptions.RemoveAt(index);
+        Node.BranchChildren.RemoveAt(index);
+    }
+
+    private void SetOptionValue(int index, ChangeEventArgs e)
+    {
+        if (index < 0 || index >= Node.BranchOptionValues.Count) return;
+        Node.BranchOptionValues[index] = e.Value?.ToString() ?? "";
+    }
+
+    private void SetOptionDescription(int index, ChangeEventArgs e)
+    {
+        if (index < 0 || index >= Node.BranchOptionDescriptions.Count) return;
+        Node.BranchOptionDescriptions[index] = e.Value?.ToString() ?? "";
+    }
+
+    private void SetChild(int index, PreGenerationNodeWrapper? child)
+    {
+        if (index < 0 || index >= Node.BranchChildren.Count) return;
+        Node.BranchChildren[index] = child;
+    }
+}

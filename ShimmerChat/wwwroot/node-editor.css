@@ -461,3 +461,112 @@
     min-width: 96px;
     box-shadow: var(--su-shadow-lg);
 }
+
+/* ── Decision model nodes: decision-* ─────────────── */
+.decision-node-editor { font-size: 0.82em; }
+.decision-input-editor,
+.decision-common-editor { margin-bottom: 4px; }
+.decision-hint {
+    margin-top: 3px;
+    font-size: 0.72em;
+    color: var(--su-text-1);
+    line-height: 1.45;
+    white-space: pre-line;
+}
+.decision-error {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-left: 3px solid #d44;
+    border-radius: 3px;
+    background: rgba(220, 60, 60, 0.1);
+    color: var(--su-danger, #d44);
+    font-size: 0.75em;
+    line-height: 1.4;
+    word-break: break-word;
+}
+.decision-switch {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--su-text-0);
+    font-size: 0.8em;
+    line-height: 1.4;
+    cursor: pointer;
+}
+.decision-switch .ge-check { margin-top: 2px; flex-shrink: 0; }
+.decision-code {
+    min-height: 92px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.decision-code-hint { margin: 0 0 4px 88px; }
+.decision-section-title {
+    margin: 8px 0 4px;
+    color: var(--su-text-1);
+    font-size: 0.74em;
+    font-weight: 600;
+}
+.decision-subsection { margin-top: 4px; }
+.decision-subsection-title { margin: 2px 0 3px; color: var(--su-text-1); font-size: 0.7em; }
+.decision-branch-card,
+.decision-question-card {
+    margin: 6px 0;
+    padding: 6px;
+    border: 1px solid var(--su-border-0);
+    border-radius: 6px;
+    background: var(--su-surface-2, rgba(128, 128, 128, 0.05));
+}
+.decision-branch-head,
+.decision-question-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 3px;
+}
+.decision-card-title {
+    flex: 1;
+    color: var(--su-text-0);
+    font-size: 0.76em;
+    font-weight: 600;
+}
+.decision-question-name { flex: 1; min-width: 90px; }
+.decision-question-form { flex: 0 0 auto; max-width: 130px; }
+.decision-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 0;
+}
+.decision-line .ge-input { flex: 1; min-width: 0; }
+.decision-icon-btn {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--su-text-2);
+    line-height: 1;
+    cursor: pointer;
+}
+.decision-icon-btn:hover { color: #f66; background: rgba(220, 60, 60, 0.1); }
+.decision-add-btn {
+    width: 100%;
+    margin-top: 5px;
+    padding: 5px 10px;
+    border: 1px dashed var(--su-border-0);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--su-text-2);
+    font-size: 0.78em;
+    text-align: left;
+    cursor: pointer;
+}
+.decision-add-btn:hover { border-color: rgba(100, 150, 255, 0.3); color: var(--su-text-0); }
+.decision-empty {
+    padding: 7px;
+    color: var(--su-text-1);
+    font-size: 0.76em;
+    font-style: italic;
+    text-align: center;
+}

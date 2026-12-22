@@ -1,0 +1,75 @@
+@inject ILocService Loc
+
+<div class="decision-input-editor">
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision.input_source.mode.hint"]">
+            @Loc["prop.decision.input_source.mode"]
+        </label>
+        <div class="ge-value">
+            <select class="ge-select" value="@Source.Mode" @onchange="OnModeChanged">
+                <option value="@DecisionInputSourceMode.FullConversation">@Loc["prop.decision.input_source.mode.full_conversation"]</option>
+                <option value="@DecisionInputSourceMode.UserInput">@Loc["prop.decision.input_source.mode.user_input"]</option>
+                <option value="@DecisionInputSourceMode.CustomCode">@Loc["prop.decision.input_source.mode.custom_code"]</option>
+            </select>
+        </div>
+    </div>
+
+    @if (Source.Mode == DecisionInputSourceMode.UserInput)
+    {
+        <div class="ge-field">
+            <label class="ge-label">@Loc["prop.decision.input_source.user_input_behavior"]</label>
+            <div class="ge-value">
+                <label class="decision-switch" title="@Loc["prop.decision.input_source.user_input_last_message_only.hint"]">
+                    <input type="checkbox" class="ge-check"
+                           checked="@Source.UserInputLastMessageOnly"
+                           @onchange="OnLastMessageOnlyChanged" />
+                    <span>@Loc["prop.decision.input_source.user_input_last_message_only"]</span>
+                </label>
+                <div class="decision-hint">
+                    @(Source.UserInputLastMessageOnly
+                        ? Loc["prop.decision.input_source.user_input_last_message_only.hint"]
+                        : Loc["prop.decision.input_source.user_input_last_user_message.hint"])
+                </div>
+            </div>
+        </div>
+    }
+    else if (Source.Mode == DecisionInputSourceMode.CustomCode)
+    {
+        <div class="ge-field">
+            <label class="ge-label" title="@Loc["prop.decision.input_source.custom_code.hint"]">
+                @Loc["prop.decision.input_source.custom_code"]
+            </label>
+            <div class="ge-value">
+                <textarea class="ge-textarea decision-code" rows="6"
+                          placeholder="@Loc["prop.decision.input_source.custom_code.placeholder"]"
+                          @bind="Source.CustomCode" @bind:event="oninput"></textarea>
+                <div class="decision-hint">@Loc["prop.decision.input_source.custom_code.hint"]</div>
+            </div>
+        </div>
+        <div class="ge-field">
+            <label class="ge-label" title="@Loc["prop.decision.input_source.custom_usings.hint"]">
+                @Loc["prop.decision.input_source.custom_usings"]
+            </label>
+            <div class="ge-value">
+                <input class="ge-input" @bind="Source.CustomUsings" @bind:event="oninput"
+                       placeholder="@Loc["prop.decision.input_source.custom_usings.placeholder"]" />
+            </div>
+        </div>
+        <div class="decision-hint decision-code-hint">@Loc["prop.decision.input_source.custom_code.globals_hint"]</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionInputSource Source { get; set; } = default!;
+
+    private void OnModeChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<DecisionInputSourceMode>(e.Value?.ToString(), out var mode))
+            Source.Mode = mode;
+    }
+
+    private void OnLastMessageOnlyChanged(ChangeEventArgs e)
+    {
+        Source.UserInputLastMessageOnly = e.Value is true;
+    }
+}

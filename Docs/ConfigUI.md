@@ -40,6 +40,7 @@
 | 消息渲染 | `/messagerender` | 渲染预设（节点树） | |
 | 前生成预设 | `/generationmanager` | 预设（节点树） | |
 | 后生成预设 | `/postgeneration` | 预设（节点树） | |
+| 决策模型 | `panel.decision_models` | `DecisionApiConfig` | 与聊天 API 配置分开保存 |
 
 > 树编辑器、工具列表等复杂正文继续由页面自己渲染；统一的是外壳、操作语义和反馈，不是把所有正文做成同一种表单。
 
@@ -216,6 +217,7 @@
 | 页面 | 存储位置 | 收藏字段 | 兼容说明 |
 | --- | --- | --- | --- |
 | API 设置 | `ApiSettings/apiSetting` + `selectedAPIGuid` | `ApiConfig.Pinned` | 旧数据缺失按 `false` |
+| 决策模型 | `DecisionApiSettings/configs` | `DecisionApiConfig.Pinned` | 与聊天 API 分开存储；缺少配置时节点显式失败 |
 | Embedding | `EmbeddingAPI/profiles` + `active` | `EmbeddingProfile.Pinned` | 「当前使用」仍由 `active` 独立表示 |
 | 文生图 | `ImageGeneration/Config` | `ImageGenerationProfile.Pinned` | 配置结构版本不变，仅新增字段 |
 | DynPrompt | `DynPrompt/DynPromptSets` | `DynPromptSet.Pinned` | 旧集合缺失 `Id` 时在读取阶段生成并记录警告 |

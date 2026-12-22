@@ -1,0 +1,60 @@
+@inject IKVDataService KVData
+@inject ILocService Loc
+
+<div class="decision-common-editor">
+    <div class="ge-field">
+        <label class="ge-label" title="@Loc["prop.decision.api_config.hint"]">
+            @Loc["prop.decision.api_config"]
+        </label>
+        <div class="ge-value">
+            <select class="ge-select" value="@Node.DecisionApiConfigId" @onchange="OnConfigChanged">
+                <option value="">@Loc["prop.decision.api_config.default"]</option>
+                @foreach (var config in _configs)
+                {
+                    <option value="@config.Id">@DisplayName(config)</option>
+                }
+            </select>
+            @if (_loadError is not null)
+            {
+                <div class="decision-error">@Loc.Format("node_err.decision_config_load_failed", _loadError)</div>
+            }
+            else if (_configs.Count == 0)
+            {
+                <div class="decision-hint">@Loc["decision_editor.no_configs"]</div>
+            }
+            else if (!string.IsNullOrWhiteSpace(Node.DecisionApiConfigId) && !_configs.Any(c => c.Id.ToString() == Node.DecisionApiConfigId))
+            {
+                <div class="decision-error">@Loc.Format("node_err.decision_config_missing", Node.DecisionApiConfigId)</div>
+            }
+        </div>
+    </div>
+
+    <DecisionInputSourceEditor Source="Node" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionNodeBase Node { get; set; } = default!;
+
+    private List<DecisionApiConfig> _configs = [];
+    private string? _loadError;
+
+    protected override void OnParametersSet()
+    {
+        var (configs, error) = DecisionApiConfigStore.Load(KVData);
+        _configs = error is null
+            ? configs.OrderByDescending(c => c.Pinned).ToList()
+            : [];
+        _loadError = error;
+    }
+
+    private void OnConfigChanged(ChangeEventArgs e)
+    {
+        Node.DecisionApiConfigId = e.Value?.ToString() ?? "";
+    }
+
+    private string DisplayName(DecisionApiConfig config)
+    {
+        var name = string.IsNullOrWhiteSpace(config.Name) ? Loc["config_ui.untitled"] : config.Name;
+        return string.IsNullOrWhiteSpace(config.Model) ? name : $"{name} · {config.Model}";
+    }
+}

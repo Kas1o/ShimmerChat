@@ -43,5 +43,7 @@
   "panel_example.click_me": "点击我",
   "panel.image_generation": "文生图",
   "panel.image_generation.desc": "配置多个文生图端点（ComfyUI / A1111）、工作流与生成参数，并在节点中自由选择",
-  "panel.memory": "记忆与向量存储"
+  "panel.memory": "记忆与向量存储",
+  "panel.decision_models": "决策模型",
+  "panel.decision_models.desc": "配置决策模型的接口协议、接口地址、模型与密钥"
 }

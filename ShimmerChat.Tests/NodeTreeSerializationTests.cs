@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json.Linq;
 using ShimmerChat.Singletons;
+using ShimmerChatBuiltin.Decision;
 using ShimmerChatBuiltin.Fragments;
 using ShimmerChatBuiltin.Misc.Node.PreGeneration;
 using ShimmerChatBuiltin.NodeBasic.PreGeneration;
@@ -227,5 +228,43 @@ public class NodeTreeSerializationTests
         restored.ImagePixelBudget.Should().Be(ImageAttachmentRules.DefaultPixelBudget);
         restored.ImageCompression.Should().Be(ImageCompressionAlgorithm.WebP);
         restored.ImageQuality.Should().Be(ImageAttachmentRules.DefaultCompressionQuality);
+    }
+
+    [Fact]
+    public void RoundTrip_DecisionBranchNode_KeepsInputSourceOptionsAndChildren()
+    {
+        var serializer = CreateSerializer(typeof(DecisionBranchNode));
+        var root = new PreGenerationNodeWrapper(new DecisionBranchNode
+        {
+            DecisionApiConfigId = "12d5c40e-0000-0000-0000-000000000001",
+            Mode = DecisionInputSourceMode.UserInput,
+            UserInputLastMessageOnly = false,
+            CustomCode = "LastMessage",
+            CustomUsings = "System.Linq",
+            Question = "Which branch?",
+            BranchOptionValues = ["billing", "technical"],
+            BranchOptionDescriptions = ["Money", "Software"],
+            BranchChildren =
+            [
+                new PreGenerationNodeWrapper(new FragmentNode { Content = "billing child" }, "Billing"),
+                null
+            ]
+        }, "Decision Boundary");
+
+        var json = serializer.Serialize(root);
+        var restored = serializer.Deserialize(json)!;
+        var node = restored.Node.Should().BeOfType<DecisionBranchNode>().Subject;
+        node.DecisionApiConfigId.Should().Be("12d5c40e-0000-0000-0000-000000000001");
+        node.Mode.Should().Be(DecisionInputSourceMode.UserInput);
+        node.UserInputLastMessageOnly.Should().BeFalse();
+        node.CustomCode.Should().Be("LastMessage");
+        node.CustomUsings.Should().Be("System.Linq");
+        node.Question.Should().Be("Which branch?");
+        node.BranchOptionValues.Should().Equal("billing", "technical");
+        node.BranchOptionDescriptions.Should().Equal("Money", "Software");
+        node.BranchChildren.Should().HaveCount(2);
+        node.BranchChildren[0]!.Node.Should().BeOfType<FragmentNode>()
+            .Which.Content.Should().Be("billing child");
+        node.BranchChildren[1].Should().BeNull();
     }
 }

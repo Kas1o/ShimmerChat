@@ -1,0 +1,285 @@
+@using Microsoft.Extensions.Logging
+@using Newtonsoft.Json
+@attribute [PluginPanelAttribute("panel.decision_models", "panel.decision_models.desc", PanelDisplayPlace.Settings, Order = 6, Flush = true)]
+@inject IKVDataService KVData
+@inject ILocService Loc
+@inject ILogger<DecisionSettingsPage> Logger
+
+<ConfigShell T="DecisionApiConfig"
+            Items="_configs"
+            SelectedId="@_selectedId"
+            IdSelector="@(p => p.Id.ToString())"
+            NameSelector="@DisplayName"
+            TypeSelector="@(p => ProtocolLabel(p.Protocol))"
+            MetaSelector="@(p => string.IsNullOrWhiteSpace(p.Model) ? p.Endpoint : $"{p.Model} · {p.Endpoint}")"
+            SearchSelector="@(p => $"{p.Name} {p.Protocol} {p.Model} {p.Endpoint} {p.Id}")"
+            PinSelector="@(p => p.Pinned)"
+            Title="@Loc["panel.decision_models"]"
+            Description="@Loc["panel.decision_models.desc"]"
+            Icon="bi-diagram-3"
+            Flush="true"
+            IsDirty="IsDirty"
+            LoadError="@_loadError"
+            StatusMessage="@_statusText"
+            StatusKind="@_statusKind"
+            OnCreate="CreateConfig"
+            OnSave="SaveConfigs"
+            OnSelect="SelectConfig"
+            OnClone="CloneConfig"
+            OnRename="RenameConfig"
+            OnDelete="DeleteConfig"
+            OnTogglePin="TogglePin"
+            OnRetry="Reload">
+    <Body>
+        @if (Current is { } config)
+        {
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-info-circle"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["decision_settings.basic"]</h3>
+                        <p>@Loc["decision_settings.basic_desc"]</p>
+                    </div>
+                </div>
+
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-6">
+                        <label class="su-label">@Loc["decision_settings.name"]</label>
+                        <input class="su-input" @bind="config.Name"
+                               placeholder="@Loc["decision_settings.name_placeholder"]" />
+                    </div>
+                    <div class="cfg-field cfg-span-3">
+                        <label class="su-label">@Loc["decision_settings.id"]</label>
+                        <div class="cfg-readonly-row">
+                            <code title="@config.Id">@config.Id</code>
+                        </div>
+                    </div>
+                    <div class="cfg-field cfg-span-3">
+                        <label class="su-label">@Loc["decision_settings.protocol"]</label>
+                        <select class="su-select" value="@config.Protocol"
+                                @onchange="e => SetProtocol(config, e)">
+                            <option value="@DecisionApiProtocol.OpenAIDecisions">@Loc["decision_api.type.openai"]</option>
+                            <option value="@DecisionApiProtocol.SystemOne">@Loc["decision_api.type.system_one"]</option>
+                        </select>
+                    </div>
+                </div>
+            </section>
+
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-plug"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["decision_settings.connection"]</h3>
+                        <p>@(config.Protocol == DecisionApiProtocol.OpenAIDecisions
+                            ? Loc["decision_settings.protocol_openai_desc"]
+                            : Loc["decision_settings.protocol_system_one_desc"])</p>
+                    </div>
+                </div>
+
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-12">
+                        <label class="su-label">@Loc["decision_settings.endpoint"]</label>
+                        <input class="su-input" @bind="config.Endpoint"
+                               placeholder="@DecisionApiConfig.DefaultEndpointFor(config.Protocol)" />
+                        <p class="cfg-field-hint">@Loc["decision_settings.endpoint_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-5">
+                        <label class="su-label">@Loc["decision_settings.model"]</label>
+                        <input class="su-input" @bind="config.Model"
+                               placeholder="@DecisionApiConfig.DefaultModelFor(config.Protocol)" />
+                        <p class="cfg-field-hint">@Loc["decision_settings.model_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-7">
+                        <label class="su-label">@Loc["decision_settings.api_key"]</label>
+                        <input type="password" class="su-input" autocomplete="off" @bind="config.ApiKey"
+                               placeholder="@Loc["decision_settings.api_key_placeholder"]" />
+                        <p class="cfg-field-hint">@Loc["decision_settings.api_key_hint"]</p>
+                    </div>
+                </div>
+                
+                @if (DecisionApiConfigStore.Validate(config) is { } configError)
+                {
+                    <div class="cfg-note is-warning">
+                        <i class="bi bi-exclamation-triangle"></i>
+                        <span>@Loc.Format("decision_settings.invalid", configError)</span>
+                    </div>
+                }
+            </section>
+        }
+    </Body>
+</ConfigShell>
+
+@code {
+    private List<DecisionApiConfig> _configs = [];
+    private string? _selectedId;
+    private string? _loadError;
+    private string? _savedSnapshot;
+    private string _statusText = string.Empty;
+    private string _statusKind = "info";
+
+    private DecisionApiConfig? Current =>
+        _configs.FirstOrDefault(c => string.Equals(c.Id.ToString(), _selectedId, StringComparison.Ordinal));
+
+    private bool IsDirty => _loadError is null && _savedSnapshot is not null && Snapshot() != _savedSnapshot;
+
+    protected override void OnInitialized() => Reload();
+
+    private string Snapshot() => JsonConvert.SerializeObject(_configs) + "\n" + (_selectedId ?? "");
+
+    private void Reload()
+    {
+        var (configs, error) = DecisionApiConfigStore.Load(KVData);
+        if (error is not null)
+        {
+            _configs = [];
+            _selectedId = null;
+            _savedSnapshot = null;
+            _loadError = Loc.Format("node_err.decision_config_load_failed", error);
+            Logger.LogError("决策模型配置加载失败：{Error}", error);
+            return;
+        }
+
+        _loadError = null;
+        _configs = configs;
+        _selectedId = _configs.FirstOrDefault()?.Id.ToString();
+        _savedSnapshot = Snapshot();
+    }
+
+    private async Task SaveConfigs()
+    {
+        if (_loadError is not null) return;
+
+        try
+        {
+            foreach (var config in _configs)
+            {
+                var validation = DecisionApiConfigStore.Validate(config);
+                if (validation is not null)
+                {
+                    _selectedId = config.Id.ToString();
+                    SetStatus(Loc.Format("decision_settings.save_invalid", validation), "error");
+                    return;
+                }
+            }
+
+            DecisionApiConfigStore.Save(KVData, _configs);
+            _savedSnapshot = Snapshot();
+            SetStatus(Loc["config_ui.toast_saved"], "success");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "保存决策模型配置失败");
+            SetStatus(Loc.Format("config_ui.save_failed", ex.Message), "error");
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private async Task CreateConfig()
+    {
+        if (_loadError is not null) return;
+
+        var config = new DecisionApiConfig { Name = NextName(Loc["config_ui.new"]) };
+        _configs.Add(config);
+        _selectedId = config.Id.ToString();
+        SetStatus(Loc.Format("config_ui.created", DisplayName(config)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task CloneConfig()
+    {
+        if (Current is not { } source || _loadError is not null) return;
+
+        var copy = source.Clone();
+        copy.Name = NextName($"{DisplayName(source)} {Loc["config_ui.copy_suffix"]}");
+        var index = _configs.IndexOf(source);
+        _configs.Insert(index + 1, copy);
+        _selectedId = copy.Id.ToString();
+        SetStatus(Loc.Format("config_ui.cloned", DisplayName(copy)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task RenameConfig(string name)
+    {
+        if (Current is not { } config) return;
+
+        config.Name = name;
+        SetStatus(Loc.Format("config_ui.renamed", DisplayName(config)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task DeleteConfig()
+    {
+        if (Current is not { } config) return;
+
+        var index = _configs.IndexOf(config);
+        _configs.Remove(config);
+        _selectedId = _configs.Count == 0
+            ? null
+            : _configs[Math.Min(index, _configs.Count - 1)].Id.ToString();
+        SetStatus(Loc.Format("config_ui.deleted_pending", DisplayName(config)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task TogglePin(DecisionApiConfig config)
+    {
+        config.Pinned = !config.Pinned;
+        SetStatus(
+            Loc.Format(config.Pinned ? "config_ui.pinned" : "config_ui.unpinned", DisplayName(config)),
+            "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task SelectConfig(string id)
+    {
+        _selectedId = id;
+        await Task.CompletedTask;
+    }
+
+    private void SetProtocol(DecisionApiConfig config, ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<DecisionApiProtocol>(e.Value?.ToString(), out var protocol))
+            return;
+        if (protocol == config.Protocol)
+            return;
+
+        var previous = config.Protocol;
+        if (string.IsNullOrWhiteSpace(config.Endpoint)
+            || string.Equals(config.Endpoint, DecisionApiConfig.DefaultEndpointFor(previous), StringComparison.Ordinal))
+        {
+            config.Endpoint = DecisionApiConfig.DefaultEndpointFor(protocol);
+        }
+        if (string.IsNullOrWhiteSpace(config.Model)
+            || string.Equals(config.Model, DecisionApiConfig.DefaultModelFor(previous), StringComparison.Ordinal))
+        {
+            config.Model = DecisionApiConfig.DefaultModelFor(protocol);
+        }
+
+        config.Protocol = protocol;
+    }
+
+    private string DisplayName(DecisionApiConfig config)
+        => string.IsNullOrWhiteSpace(config.Name) ? Loc["config_ui.untitled"] : config.Name;
+
+    private string ProtocolLabel(DecisionApiProtocol protocol) => protocol switch
+    {
+        DecisionApiProtocol.OpenAIDecisions => Loc["decision_api.type.openai"],
+        DecisionApiProtocol.SystemOne => Loc["decision_api.type.system_one"],
+        _ => protocol.ToString()
+    };
+
+    private string NextName(string baseName)
+    {
+        var name = baseName;
+        var suffix = 2;
+        while (_configs.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal)))
+            name = $"{baseName} {suffix++}";
+        return name;
+    }
+
+    private void SetStatus(string message, string kind)
+    {
+        _statusText = message;
+        _statusKind = kind;
+    }
+}

@@ -98,5 +98,23 @@ namespace ShimmerChatLib.Generation
 
         /// <summary> compact 摘要的哈希与当前会话前缀不一致 </summary>
         public const string CompactHashMismatch = "COMPACT_HASH_MISMATCH";
+
+        /// <summary>决策模型输入来源：本轮没有任何上下文片段。</summary>
+        public const string DecisionInputNoMessages = "DECISION_INPUT_NO_MESSAGES";
+
+        /// <summary>决策模型输入来源：最后一条消息不是用户消息（仅取最后一条消息模式）。</summary>
+        public const string DecisionInputLastMessageNotUser = "DECISION_INPUT_LAST_MESSAGE_NOT_USER";
+
+        /// <summary>决策模型输入来源：上下文中没有任何用户消息（取最后一条用户消息模式）。</summary>
+        public const string DecisionInputNoUserMessage = "DECISION_INPUT_NO_USER_MESSAGE";
+
+        /// <summary>决策模型输入来源：选中的消息内容（或自定义代码结果）为空。</summary>
+        public const string DecisionInputEmpty = "DECISION_INPUT_EMPTY";
+
+        /// <summary>决策模型输入来源：自定义代码编译或执行失败。</summary>
+        public const string DecisionInputCodeError = "DECISION_INPUT_CODE_ERROR";
+
+        /// <summary>决策模型以正常协议答案拒绝了该问题。</summary>
+        public const string DecisionRefused = "DECISION_REFUSED";
     }
 }
