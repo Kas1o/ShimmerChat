@@ -52,6 +52,30 @@
 - 生成失败保留空分支节点；错误由生成层报告，消息系统不替生成层判断或删除节点。
 - 树结构不变量由 `Chat.ValidateTree()` 检查：父子引用一致、无重复/丢失子节点、选中分支合法。
 
+## 并发写入与写代际
+
+取消不保证立即终止一个不响应令牌的旧生成（尤其是 CodeAct 里的同步/阻塞代码）。如果允许它
+在页面重载或“重新生成”之后继续写，它持有的旧 `Chat` 快照会用旧 `Parent.Children` 覆盖新分支，
+造成“子节点存在、父节点却不列出它”的孤儿。`Chat` 因此带有进程内写代际保护：
+
+- `ChatWriteCoordinator` 按 Chat GUID 维护最新代际。`Chat.LoadAndMigrate`、`Chat.LoadAllMessages`
+  每次加载都会领取新代际，使此前所有 Chat 快照失去写入权；`GenerationSessionService.StartGeneration` /
+  `StartContinuation` 每次开始生成也会领取新代际。
+- 每次生成在独立的异步流作用域中运行（`ChatWriteCoordinator.Enter`），携带本次生成的租约。
+  即使之后同一个 `Chat` 对象被新生成或 UI 重新领取了代际，旧异步流里再调用
+  `AddMessage` / `SaveMessage` / `AddBranch` / `Delete...` / `Save` 等公开写入口都会抛出
+  `ChatWriteConflictException`，而不是借用新代际继续写。
+- 旧生成的状态回调同样按运行隔离：每次运行有独立的取消源与“当前生成消息 Id”，
+  `GenerationSession.Cancel()` 会取消所有仍登记的运行；旧运行的 `finally` / catch
+  只能清理自己的句柄，不能把新运行标成不活跃、收尾新运行的消息或清除新运行的取消源。
+- `StopGeneration` 的 2 秒等待上限仍然保留（避免渲染线程被不响应取消的工具永久拖住），
+  但超时后旧任务会被标记为非当前运行并继续收到取消；它的后续写入会被上面的代际检查拒绝。
+
+该保护约束通过 `Chat` 公开写入口发生的修改，并在内置 `IMessageStoreService` 的写入口再检查一次
+当前异步流租约，因此旧生成即使直接调用消息存储也会被拒绝。它只存在于当前进程：重启后旧任务随之消失。
+通过 `ExecutionContext.SuppressFlow` 主动脱离异步流、直接改 KV/对话元数据，或同一数据的多进程并发写入
+不在保护范围内（全权限 CodeAct 脚本仍可故意绕过，安全边界见 [CodeAct.md](CodeAct.md)）。
+
 ## 旧数据迁移
 
 `Chat.LoadAllMessages` / `Chat.LoadAndMigrate` 会懒迁移旧格式：

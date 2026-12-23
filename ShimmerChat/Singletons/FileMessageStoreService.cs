@@ -25,6 +25,7 @@ namespace ShimmerChat.Singletons
 
         public void InsertMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message insert");
             if (message.Id == Guid.Empty)
                 message.Id = Guid.NewGuid();
 
@@ -34,6 +35,7 @@ namespace ShimmerChat.Singletons
 
         public void UpdateMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message update");
             var chatDir = GetChatDir(chatGuid);
             var msgPath = GetMessagePath(chatDir, message.Id);
             if (File.Exists(msgPath))
@@ -44,6 +46,7 @@ namespace ShimmerChat.Singletons
 
         public void DeleteMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message delete");
             var chatDir = GetChatDir(chatGuid);
             var msgPath = GetMessagePath(chatDir, message.Id);
             if (File.Exists(msgPath))
@@ -103,6 +106,7 @@ namespace ShimmerChat.Singletons
 
         public void DeleteAllMessages(Guid chatGuid)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message delete-all");
             var chatDir = GetChatDir(chatGuid);
             if (Directory.Exists(chatDir))
             {

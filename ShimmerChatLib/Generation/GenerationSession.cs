@@ -10,6 +10,11 @@ namespace ShimmerChatLib.Generation;
 /// </summary>
 public class GenerationSession
 {
+    private readonly object _runGate = new();
+    private readonly List<GenerationRun> _runs = new();
+    private long _runSequence;
+    private long _activeRunId;
+
     /// <summary>关联的 Chat GUID</summary>
     public string ChatGuid { get; }
 
@@ -36,10 +41,6 @@ public class GenerationSession
     /// </summary>
     public Agent? Agent { get; internal set; }
 
-    /// <summary>当前正在生成的 AI 消息 ID（用于回调中查找消息）</summary>
-    internal Guid GeneratingMessageId { get; set; }
-
-    internal CancellationTokenSource Cts { get; private set; }
     internal Task? RunningTask { get; set; }
 
     /// <summary>UI 状态变更通知（页面调用 InvokeAsync(StateHasChanged)）</summary>
@@ -68,12 +69,93 @@ public class GenerationSession
         ChatGuid = chatGuid;
         AgentGuid = agentGuid;
         StartedAt = DateTime.Now;
-        Cts = new CancellationTokenSource();
+    }
+
+    /// <summary>
+    /// 一次生成运行。令牌、写代际和当前 AI 消息 Id 全部按运行隔离：
+    /// 旧运行即使在被取消后还活着，也不能用新运行的令牌或消息目标继续写。
+    /// </summary>
+    internal sealed class GenerationRun
+    {
+        internal long Id { get; init; }
+        internal CancellationTokenSource Cts { get; init; } = null!;
+        internal ChatWriteLease WriteLease { get; init; } = null!;
+        internal Task? RunningTask { get; set; }
+        public CancellationToken Token => Cts.Token;
+
+        /// <summary>本次运行正在生成的 AI 消息 Id（仅该运行的回调可见）。</summary>
+        internal Guid GeneratingMessageId { get; set; }
+    }
+
+    internal GenerationRun? CurrentRun
+    {
+        get
+        {
+            lock (_runGate)
+                return _runs.FirstOrDefault(r => r.Id == _activeRunId);
+        }
     }
 
     public void Cancel()
     {
-        try { Cts.Cancel(); } catch (ObjectDisposedException) { }
+        GenerationRun[] runs;
+        lock (_runGate)
+            runs = _runs.ToArray();
+
+        // 取消所有仍登记在册的运行，而不是只取消最后一次 ResetCts 后的那一个。
+        // 超时后被遗留的旧任务仍必须收到取消；否则新生成开始时它会彻底失去可取消入口。
+        foreach (var run in runs)
+        {
+            try { run.Cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    /// <summary>
+    /// 开始一轮新的运行并把它设为当前运行。旧运行仍可能活着（不响应取消），
+    /// 因此每次运行都领取独立的取消源和 Chat 写代际。
+    /// </summary>
+    internal GenerationRun BeginRun(CancellationToken externalToken, ChatWriteLease writeLease)
+    {
+        lock (_runGate)
+        {
+            var cts = externalToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
+                : new CancellationTokenSource();
+            var run = new GenerationRun
+            {
+                Id = ++_runSequence,
+                Cts = cts,
+                WriteLease = writeLease
+            };
+            _runs.Add(run);
+            _activeRunId = run.Id;
+            return run;
+        }
+    }
+
+    internal bool IsRunCurrent(GenerationRun run)
+    {
+        lock (_runGate)
+            return _activeRunId == run.Id;
+    }
+
+    /// <summary>
+    /// 结束一次运行并返回它是否仍是当前运行。旧运行收尾时只能清理自己的句柄，
+    /// 不能清空、取消或通知属于新运行的会话状态。
+    /// </summary>
+    internal bool EndRun(GenerationRun run)
+    {
+        lock (_runGate)
+        {
+            bool wasCurrent = _activeRunId == run.Id;
+            _runs.Remove(run);
+            if (wasCurrent)
+                _activeRunId = 0;
+
+            run.Cts.Dispose();
+            return wasCurrent;
+        }
     }
 
     internal void NotifyStateChanged() => StateChanged?.Invoke();
@@ -83,29 +165,4 @@ public class GenerationSession
     internal void NotifyToolResultAdded(Message msg) => ToolResultAdded?.Invoke(msg);
     internal void NotifyUserMessageAdded(Message msg) => UserMessageAdded?.Invoke(msg);
     internal void NotifyGenerationCompleted() => GenerationCompleted?.Invoke();
-
-    internal void ResetCts()
-    {
-        Cts?.Dispose();
-        Cts = new CancellationTokenSource();
-    }
-
-    /// <summary>
-    /// 链接外部取消令牌（如生成提供器停止）。外部令牌被取消时，
-    /// 本会话的生成也会一并取消；取消本会话（用户停止）不影响外部令牌。
-    /// 须在 <see cref="Cts"/> 已重置、且生成任务启动前调用。
-    /// </summary>
-    internal void LinkExternalToken(CancellationToken externalToken)
-    {
-        if (!externalToken.CanBeCanceled) return;
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(Cts.Token, externalToken);
-        Cts.Dispose();
-        Cts = linked;
-    }
-
-    internal void DisposeCts()
-    {
-        Cts?.Dispose();
-        Cts = null!;
-    }
 }

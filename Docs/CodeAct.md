@@ -173,6 +173,10 @@ Images.Add(result);              // 等价于 Images.Add(result.Images)
   优先调用对应的内置 Shell 工具（`run_cmd` / `run_windows_powershell` / `run_powershell` /
   `run_bash`，见 [ShellTools.md](ShellTools.md)）；它们会在取消时终止整个进程树，
   并只把真正的调用方取消作为 `OperationCanceledException` 上抛。
+- 即使旧 CodeAct 任务在取消超时后仍然活着，它所在生成的写代际已经失效：
+  再通过 `Chat` 写消息会得到 `ChatWriteConflictException`，不会覆盖新分支。
+  内置消息存储的写入口也会检查当前异步流租约，所以直接调用 `Env.MessageStore` 同样会被拦住；
+  但脚本仍可通过主动脱离 `ExecutionContext` 等方式绕过，不能把写代际当成安全沙箱。
 - 未捕获的脚本异常、编译错误都会变成结构化 `ToolResult.Fail`（见下节），由后处理节点按
   `ContinueOnError` 决定是否继续循环。
 

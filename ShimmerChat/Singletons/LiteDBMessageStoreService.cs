@@ -29,6 +29,7 @@ namespace ShimmerChat.Singletons
 
         public void InsertMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message insert");
             if (message.Id == Guid.Empty)
                 message.Id = Guid.NewGuid();
 
@@ -44,6 +45,7 @@ namespace ShimmerChat.Singletons
 
         public void UpdateMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message update");
             var existing = _collection.FindOne(x => x.MessageGuid == message.Id);
             if (existing != null)
             {
@@ -59,6 +61,7 @@ namespace ShimmerChat.Singletons
 
         public void DeleteMessage(Guid chatGuid, Message message)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message delete");
             _collection.DeleteMany(x => x.MessageGuid == message.Id);
         }
 
@@ -86,6 +89,7 @@ namespace ShimmerChat.Singletons
 
         public void DeleteAllMessages(Guid chatGuid)
         {
+            ChatWriteCoordinator.ThrowIfStaleAmbient(chatGuid, "message delete-all");
             _collection.DeleteMany(x => x.ChatGuid == chatGuid);
         }
 

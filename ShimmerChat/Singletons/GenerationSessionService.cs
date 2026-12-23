@@ -72,18 +72,18 @@ public class GenerationSessionService
 
         // 先取消令牌，再清理待回答交互：
         // 顺序反过来会给"等待用户输入"的工具一个在取消生效前返回结果、把状态写进对话的窗口。
+        var run = session.CurrentRun;
         session.Cancel();
         CancelPendingInteractions(session, "generation_cancelled");
-        var stopped = true;
-        if (session.RunningTask != null)
+        var running = run?.RunningTask ?? session.RunningTask;
+        if (running != null)
         {
             try
             {
-                await session.RunningTask.WaitAsync(StopWaitLimit);
+                await running.WaitAsync(StopWaitLimit);
             }
             catch (TimeoutException)
             {
-                stopped = false;
                 // 工具违约（不响应取消）：记录并继续清理，绝不在此无限等待
                 _logger.LogError(
                     "[GenerationSessionService] Session {ChatGuid} did not stop within {Seconds}s; " +
@@ -96,14 +96,17 @@ public class GenerationSessionService
             }
         }
 
-        session.IsActive = false;
-        session.Phase = null;
-        if (stopped)
-            session.DisposeCts();
+        // 等待期间可能已经有新运行接管会话；旧运行的清理不能改写新运行的状态，
+        // 也不能把新运行的消息标成 Completed。
+        if (run == null || session.IsRunCurrent(run))
+        {
+            session.IsActive = false;
+            session.Phase = null;
 
-        // 标记生成中的消息为已完成
-        if (session.Chat != null)
-            FinalizeInterruptedMessages(session.Chat, "generation_replaced");
+            // 标记生成中的消息为已完成
+            if (session.Chat != null)
+                FinalizeInterruptedMessages(session.Chat, "generation_replaced");
+        }
     }
 
     /// <summary>
@@ -116,18 +119,18 @@ public class GenerationSessionService
 
         // 与 CancelPreviousGenerationAsync 相同：取消令牌先于清理待回答交互，
         // 避免工具在取消生效前把"已取消"当成正常结果写回对话。
+        var run = session.CurrentRun;
         session.Cancel();
         CancelPendingInteractions(session, "generation_stopped");
-        var stopped = true;
-        if (session.RunningTask != null)
+        var running = run?.RunningTask ?? session.RunningTask;
+        if (running != null)
         {
             try
             {
-                await session.RunningTask.WaitAsync(StopWaitLimit);
+                await running.WaitAsync(StopWaitLimit);
             }
             catch (TimeoutException)
             {
-                stopped = false;
                 _logger.LogError(
                     "[GenerationSessionService] Session {ChatGuid} did not stop within {Seconds}s; " +
                     "a tool is ignoring cancellation. Continuing with cleanup, the task is left running.",
@@ -139,15 +142,16 @@ public class GenerationSessionService
             }
         }
 
-        session.IsActive = false;
-        session.Phase = null;
-        if (stopped)
-            session.DisposeCts();
+        if (run == null || session.IsRunCurrent(run))
+        {
+            session.IsActive = false;
+            session.Phase = null;
 
-        if (session.Chat != null)
-            FinalizeInterruptedMessages(session.Chat, "generation_stopped");
+            if (session.Chat != null)
+                FinalizeInterruptedMessages(session.Chat, "generation_stopped");
 
-        session.NotifyStateChanged();
+            session.NotifyStateChanged();
+        }
     }
 
     /// <summary>
@@ -204,18 +208,19 @@ public class GenerationSessionService
 
         session.Chat = chat;
         session.Agent = agent;
-        session.ResetCts();
-        session.LinkExternalToken(externalCt);
         session.IsActive = true;
         session.Phase = "pre";
-        session.GeneratingMessageId = targetMessage?.Id ?? Guid.Empty;
+        var lease = chat.ClaimWriteLease();
+        var run = session.BeginRun(externalCt, lease);
+        run.GeneratingMessageId = targetMessage?.Id ?? Guid.Empty;
         session.NotifyStateChanged();
 
-        var ct = session.Cts.Token;
         var effectiveInvocation = invocation ?? GenerationInvocation.ForUser(chat, agent);
-        session.RunningTask = Task.Run(() =>
-            RunGenerationLoop(session, agent, chat, continuationMessage: null,
-                throwExceptionInsteadOfPopup, overrides, effectiveInvocation, ct));
+        var running = Task.Run(() =>
+            RunGenerationLoop(session, run, agent, chat, continuationMessage: null,
+                throwExceptionInsteadOfPopup, overrides, effectiveInvocation));
+        run.RunningTask = running;
+        session.RunningTask = running;
     }
 
     /// <summary>
@@ -233,37 +238,42 @@ public class GenerationSessionService
 
         session.Chat = chat;
         session.Agent = agent;
-        session.ResetCts();
         session.IsActive = true;
         session.Phase = "pre";
-        session.GeneratingMessageId = Guid.Empty;
+        var lease = chat.ClaimWriteLease();
+        var run = session.BeginRun(CancellationToken.None, lease);
+        run.GeneratingMessageId = Guid.Empty;
         session.NotifyStateChanged();
 
-        var ct = session.Cts.Token;
         var invocation = GenerationInvocation.ForUser(chat, agent);
-        session.RunningTask = Task.Run(() =>
-            RunGenerationLoop(session, agent, chat, continuationMessage,
-                throwExceptionInsteadOfPopup, overrides: null, invocation, ct));
+        var running = Task.Run(() =>
+            RunGenerationLoop(session, run, agent, chat, continuationMessage,
+                throwExceptionInsteadOfPopup, overrides: null, invocation));
+        run.RunningTask = running;
+        session.RunningTask = running;
     }
 
     // ---- 生成主循环 ----
 
     private async Task RunGenerationLoop(
         GenerationSession session,
+        GenerationSession.GenerationRun run,
         Agent agent,
         Chat chat,
         Message? continuationMessage,
         bool throwExceptionInsteadOfPopup,
         PipelineTreeOverrides? overrides,
-        GenerationInvocation invocation,
-        CancellationToken ct)
+        GenerationInvocation invocation)
     {
+        using var writeScope = ChatWriteCoordinator.Enter(run.WriteLease);
+        var ct = run.Token;
         string? originalContent = continuationMessage?.Content;
 
         // 每次开始新一轮生成都重新从持久化读取 Agent，避免长期驻留的对话页
         // 持有过期副本，导致在其它连接中编辑的节点树 / 后处理树不生效。
         agent = ReloadAgent(agent);
-        session.Agent = agent;
+        if (session.IsRunCurrent(run))
+            session.Agent = agent;
 
         try
         {
@@ -271,28 +281,32 @@ public class GenerationSessionService
                 agent, chat,
                 onStreamDelta: accumulated =>
                 {
+                    if (!session.IsRunCurrent(run)) return Task.CompletedTask;
                     session.Phase = "gen";
-                    HandleStreamDelta(session, chat, accumulated);
+                    HandleStreamDelta(session, run, chat, accumulated);
                     return Task.CompletedTask;
                 },
                 onAssistantComplete: accumulated =>
                 {
+                    if (!session.IsRunCurrent(run)) return Task.CompletedTask;
                     session.Phase = null;
-                    HandleAssistantComplete(session, chat, accumulated, originalContent, continuationMessage);
+                    HandleAssistantComplete(session, run, chat, accumulated, originalContent, continuationMessage);
                     GetDirty(chat, agent);
                     session.NotifyStateChanged();
                     return Task.CompletedTask;
                 },
                 onMessagesCommitted: appended =>
                 {
+                    if (!session.IsRunCurrent(run)) return Task.CompletedTask;
                     HandleCommittedMessages(session, chat, appended);
                     return Task.CompletedTask;
                 },
                 onPostGenerationStarted: () =>
                 {
+                    if (!session.IsRunCurrent(run)) return Task.CompletedTask;
                     session.Phase = "post";
-                    var msg = session.GeneratingMessageId != Guid.Empty
-                        ? chat.FindMessage(session.GeneratingMessageId)
+                    var msg = run.GeneratingMessageId != Guid.Empty
+                        ? chat.FindMessage(run.GeneratingMessageId)
                         : chat.Messages.FirstOrDefault(
                             m => m.GenerationState == MessageGenerationState.Generating);
                     if (msg != null)
@@ -306,18 +320,30 @@ public class GenerationSessionService
         }
         catch (OperationCanceledException)
         {
-            session.Phase = null;
+            if (session.IsRunCurrent(run))
+            {
+                session.Phase = null;
 
-            // 取消同样要收尾本轮消息状态：停在本轮的 Generating / PostProcessing 会让
-            // 气泡一直显示"生成中"（状态随消息持久化），直到用户重开对话才被修复。
-            FinalizeInterruptedMessages(chat, "generation_cancelled");
+                // 取消同样要收尾本轮消息状态：停在本轮的 Generating / PostProcessing 会让
+                // 气泡一直显示"生成中"（状态随消息持久化），直到用户重开对话才被修复。
+                FinalizeInterruptedMessages(chat, "generation_cancelled");
+            }
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex.StackTrace);
+
+            if (!session.IsRunCurrent(run))
+            {
+                // 旧任务的异常属于已被取代的那次运行，不能弹到当前生成上，也不能收尾当前消息。
+                _logger.LogWarning(
+                    "[GenerationSessionService] Stale generation for chat {ChatGuid} ended with error after " +
+                    "a newer generation took over: {Message}", chat.Guid, ex.Message);
+                return;
+            }
+
             session.Phase = null;
             FinalizeInterruptedMessages(chat, "generation_failed");
-
-            _logger.LogError(ex.StackTrace);
 
             if (throwExceptionInsteadOfPopup)
                 throw;
@@ -328,14 +354,29 @@ public class GenerationSessionService
         }
         finally
         {
-            // 安全网：生成结束时不应残留待回答交互（异常、取消、正常结束都走这里）。
-            _toolInteractions.CancelAll(chat.Guid, "generation_finished");
+            bool wasCurrent = session.EndRun(run);
+            if (wasCurrent)
+            {
+                // 安全网：生成结束时不应残留待回答交互（异常、取消、正常结束都走这里）。
+                _toolInteractions.CancelAll(chat.Guid, "generation_finished");
 
-            session.IsActive = false;
-            session.DisposeCts();
-            GetDirty(chat, agent);
-            session.NotifyStateChanged();
-            session.NotifyGenerationCompleted();
+                session.IsActive = false;
+                session.Phase = null;
+                try
+                {
+                    GetDirty(chat, agent);
+                }
+                catch (ChatWriteConflictException ex)
+                {
+                    // 收尾期间如果别的运行已经接管并推进了写代际，旧收尾不能再覆盖它。
+                    _logger.LogWarning(ex,
+                        "[GenerationSessionService] Skipped stale chat metadata save for chat {ChatGuid}.",
+                        chat.Guid);
+                }
+
+                session.NotifyStateChanged();
+                session.NotifyGenerationCompleted();
+            }
         }
     }
 
@@ -387,10 +428,11 @@ public class GenerationSessionService
 
     // ---- 回调处理 ----
 
-    private void HandleStreamDelta(GenerationSession session, Chat chat, ResponseEx accumulated)
+    private void HandleStreamDelta(GenerationSession session, GenerationSession.GenerationRun run, Chat chat,
+        ResponseEx accumulated)
     {
-        var target = session.GeneratingMessageId != Guid.Empty
-            ? chat.FindMessage(session.GeneratingMessageId)
+        var target = run.GeneratingMessageId != Guid.Empty
+            ? chat.FindMessage(run.GeneratingMessageId)
             : null;
         var regenerating = target is { GenerationState: MessageGenerationState.Regenerating }
             ? target
@@ -433,7 +475,7 @@ public class GenerationSessionService
             }
         }
 
-        session.GeneratingMessageId = genMsg.Id;
+        run.GeneratingMessageId = genMsg.Id;
 
         // 记录增量到达前的状态：据此判断本次增量实际更新了哪个生成目标（thinking / 正文 / 工具调用）。
         var previousContent = genMsg.Content ?? string.Empty;
@@ -526,19 +568,20 @@ public class GenerationSessionService
             index = call.index
         }).ToList();
 
-    private void HandleAssistantComplete(GenerationSession session, Chat chat, ResponseEx accumulated,
+    private void HandleAssistantComplete(GenerationSession session, GenerationSession.GenerationRun run,
+        Chat chat, ResponseEx accumulated,
         string? originalContent, Message? continuationMessage)
     {
-        var genMsg = chat.FindMessage(session.GeneratingMessageId);
+        var genMsg = chat.FindMessage(run.GeneratingMessageId);
         if (genMsg == null)
         {
             // 后处理节点可能删掉了本轮消息（例如判定该轮无效并替换为自定义消息）。
             // 消息已经不在 Chat 里，这里不再回写，也不试图重建。
-            if (session.GeneratingMessageId != Guid.Empty)
+            if (run.GeneratingMessageId != Guid.Empty)
                 _logger.LogInformation(
                     "[GenerationSessionService] Round message {MessageId} was removed by the post-generation pipeline; skipping write-back",
-                    session.GeneratingMessageId);
-            session.GeneratingMessageId = Guid.Empty;
+                    run.GeneratingMessageId);
+            run.GeneratingMessageId = Guid.Empty;
             return;
         }
 
@@ -560,7 +603,7 @@ public class GenerationSessionService
         chat.SaveMessage(_messageStore, genMsg);
 
         session.NotifyAgentMessageCompleted(genMsg);
-        session.GeneratingMessageId = Guid.Empty;
+        run.GeneratingMessageId = Guid.Empty;
     }
 
     /// <summary>

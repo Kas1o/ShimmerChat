@@ -62,6 +62,13 @@ namespace ShimmerChatLib
         [JsonIgnore]
         private Dictionary<Guid, Message> _allMessages = new();
 
+        /// <summary>
+        /// 本实例最近一次领取的写代际。重新加载、重新生成或显式 Claim 都会推进代际；
+        /// 旧实例/旧生成代际的写入由 <see cref="EnsureWritable"/> 拒绝，避免旧快照覆盖新分支。
+        /// </summary>
+        [JsonIgnore]
+        private long? _writeEpoch;
+
         /// <summary>整棵树中的所有节点（包括隐藏分支）。</summary>
         [JsonIgnore]
         public IReadOnlyCollection<Message> AllMessages => _allMessages.Values;
@@ -77,6 +84,7 @@ namespace ShimmerChatLib
 
         public void Save(IKVDataService kvDataService)
         {
+            EnsureWritable();
             var chatJson = JsonConvert.SerializeObject(this);
             kvDataService.Write("Chats", Guid.ToString(), chatJson);
         }
@@ -91,6 +99,8 @@ namespace ShimmerChatLib
             var chat = JsonConvert.DeserializeObject<Chat>(chatJson)
                 ?? throw new InvalidOperationException($"Chat with GUID '{guid}' could not be deserialized.");
             chat.ResetRuntimeState();
+            // 重新加载即视为接管这份对话：旧页面/旧生成持有的 Chat 快照从此禁止写入。
+            chat.ClaimWriteLease();
             return chat;
         }
 
@@ -142,6 +152,50 @@ namespace ShimmerChatLib
             Messages = new ObservableCollection<Message>();
             _allMessages = new Dictionary<Guid, Message>();
             RootMessageIds ??= new List<Guid>();
+        }
+
+        /// <summary>
+        /// 为当前实例领取新的写代际，并让此前所有代际失效。
+        /// 页面加载 Chat 后调用它接管所有权；生成会话在每轮生成开始时也调用它隔离旧任务。
+        /// 生成任务应把返回的租约放入 ChatWriteCoordinator.Enter 作用域，
+        /// 这样即使之后同一个 Chat 对象又领取了新代际，旧任务仍会被识别为过期写入者。
+        /// </summary>
+        public ChatWriteLease ClaimWriteLease()
+        {
+            var lease = ChatWriteCoordinator.Claim(Guid);
+            _writeEpoch = lease.Epoch;
+            return lease;
+        }
+
+        /// <summary>
+        /// 所有会改变消息树或持久化消息的入口都必须先调用这里。
+        /// 优先级：当前异步流的生成租约 &gt; 本实例的写代际 &gt; 从未领取过代际的独立实例（测试/新建）。
+        /// 一旦该 Chat 在任何地方被领取过代际，未持有当前代际的旧实例也不能再写。
+        /// </summary>
+        private void EnsureWritable()
+        {
+            if (ChatWriteCoordinator.TryGetAmbient(Guid, out var ambient))
+            {
+                if (!ambient.IsCurrent)
+                    throw new ChatWriteConflictException(Guid,
+                        $"Chat '{Guid}' write rejected: this generation (lease {ambient.Epoch}) is stale; " +
+                        "a newer generation or reloaded Chat has taken ownership.");
+                return;
+            }
+
+            if (_writeEpoch is long epoch)
+            {
+                if (!ChatWriteCoordinator.IsCurrent(Guid, epoch))
+                    throw new ChatWriteConflictException(Guid,
+                        $"Chat '{Guid}' write rejected: this Chat snapshot (lease {epoch}) is stale; " +
+                        "a newer generation or reloaded Chat has taken ownership.");
+                return;
+            }
+
+            if (ChatWriteCoordinator.HasClaim(Guid))
+                throw new ChatWriteConflictException(Guid,
+                    $"Chat '{Guid}' write rejected: this Chat snapshot has no current write lease; " +
+                    "reload the chat or claim a lease before modifying it.");
         }
 
         private class LegacyChatData
@@ -203,6 +257,7 @@ namespace ShimmerChatLib
         /// <summary>选择指定消息作为其父节点/根位置的活动分支。</summary>
         public void SelectBranch(Message message, IMessageStoreService? messageStore = null)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(message);
             if (!_allMessages.ContainsKey(message.Id))
                 throw new InvalidOperationException($"Message '{message.Id}' is not in chat '{Guid}'.");
@@ -268,6 +323,7 @@ namespace ShimmerChatLib
 
         public void AddMessage(Message message)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(message);
             if (_allMessages.Count > 0 && Messages.Count == 0)
                 throw new InvalidOperationException(
@@ -296,6 +352,7 @@ namespace ShimmerChatLib
         /// <summary>为指定消息创建同级分叉节点并选中；旧节点及其子树保持不变。</summary>
         public void AddBranch(Message source, Message branch)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(branch);
             if (!_allMessages.ContainsKey(source.Id))
@@ -342,6 +399,7 @@ namespace ShimmerChatLib
         /// </summary>
         public Message AddEditedBranch(IMessageStoreService messageStore, Message source, MessageEditDraft draft)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(messageStore);
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(draft);
@@ -376,6 +434,7 @@ namespace ShimmerChatLib
         /// </summary>
         public Message ApplyMessageEdit(IMessageStoreService messageStore, Message source, MessageEditDraft draft)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(messageStore);
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(draft);
@@ -693,6 +752,7 @@ namespace ShimmerChatLib
         /// </summary>
         public void InsertMessageAtActiveIndex(int index, Message message)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(message);
             if (index < 0 || index > Messages.Count)
                 throw new ArgumentOutOfRangeException(nameof(index), index,
@@ -760,6 +820,7 @@ namespace ShimmerChatLib
         /// </summary>
         public void DeleteMessage(IMessageStoreService? messageStore, Message message)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(message);
             if (!_allMessages.TryGetValue(message.Id, out var existing) || !ReferenceEquals(existing, message))
                 throw new InvalidOperationException($"Message '{message.Id}' is not in chat '{Guid}'.");
@@ -824,6 +885,7 @@ namespace ShimmerChatLib
         /// <summary>删除该节点及其全部后代（整条分支）。对应 Shift+删除。</summary>
         public void DeleteSubtree(IMessageStoreService? messageStore, Message message)
         {
+            EnsureWritable();
             ArgumentNullException.ThrowIfNull(message);
             if (!_allMessages.TryGetValue(message.Id, out var existing) || !ReferenceEquals(existing, message))
                 throw new InvalidOperationException($"Message '{message.Id}' is not in chat '{Guid}'.");
@@ -919,6 +981,9 @@ namespace ShimmerChatLib
 
         public void LoadAllMessages(IMessageStoreService messageStore, IKVDataService? kvDataService = null)
         {
+            // 加载即接管：旧实例/旧生成快照从这一刻起失去写入权。
+            ClaimWriteLease();
+
             if (Messages == null)
                 Messages = new ObservableCollection<Message>();
             else
@@ -967,6 +1032,7 @@ namespace ShimmerChatLib
 
         public void SaveMessage(IMessageStoreService messageStore, Message message)
         {
+            EnsureWritable();
             var existing = messageStore.GetMessage(Guid, message.Id);
             if (existing != null)
                 messageStore.UpdateMessage(Guid, message);
@@ -1027,6 +1093,7 @@ namespace ShimmerChatLib
 
         public void SaveAllMessages(IMessageStoreService messageStore)
         {
+            EnsureWritable();
             messageStore.DeleteAllMessages(Guid);
             foreach (var message in _allMessages.Values)
             {
