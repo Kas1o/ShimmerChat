@@ -169,6 +169,10 @@ Images.Add(result);              // 等价于 Images.Add(result.Images)
 - 用户取消时 `CodeActToolV2` 会向上抛出 `OperationCanceledException`，执行节点据此停止本轮，不会写成工具错误。
 - **取消是协作式的**：Roslyn 无法中断用户代码里的同步死循环。脚本若进行长时间计算，
   必须自行检查 `Ct`。这是代码执行的固有边界，工具描述中也已告知模型。
+- 脚本里直接 `Process.Start` 的子进程同样不会因为本轮 `Ct` 被强行终止。需要可打断的外部命令时，
+  优先调用对应的内置 Shell 工具（`run_cmd` / `run_windows_powershell` / `run_powershell` /
+  `run_bash`，见 [ShellTools.md](ShellTools.md)）；它们会在取消时终止整个进程树，
+  并只把真正的调用方取消作为 `OperationCanceledException` 上抛。
 - 未捕获的脚本异常、编译错误都会变成结构化 `ToolResult.Fail`（见下节），由后处理节点按
   `ContinueOnError` 决定是否继续循环。
 

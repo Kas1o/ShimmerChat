@@ -158,6 +158,7 @@ dotnet run
 | **Memory** | 持久化记忆存储 |
 | **SubAgent** | 子代理嵌套调用节点 |
 | **FileSystem** | 文件读写工具集 |
+| **Shell** | cmd / Windows PowerShell / PowerShell / bash 独立命令工具；取消时终止整个进程树 |
 | **RegexModifier** | 正则替换渲染修改器 |
 | **InvokeCSharp** | 自定义 C# 代码执行 |
 | **CodeAct** | 可调用本轮全部工具、读取本轮执行上下文、输出图像的 C# 代码执行 |

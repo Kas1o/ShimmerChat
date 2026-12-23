@@ -33,7 +33,7 @@ namespace ShimmerChatBuiltin.ToolManage
             switch (result.Status)
             {
                 case ToolCreateStatus.Ok when result.Tool != null:
-                    context.Env.Transient.Tools.Add(result.Tool);
+                    context.Env.Transient.Tools.AddWithCompanions(result.Tool, context.Env.Persistent);
                     return Task.FromResult(NodeResult.SuccessResult());
 
                 case ToolCreateStatus.CapabilityUnavailable:

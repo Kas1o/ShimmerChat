@@ -59,7 +59,7 @@ namespace ShimmerChatBuiltin.ToolManage
                 switch (created.Status)
                 {
                     case ToolCreateStatus.Ok when created.Tool != null:
-                        context.Env.Transient.Tools.Add(created.Tool);
+                        context.Env.Transient.Tools.AddWithCompanions(created.Tool, context.Env.Persistent);
                         break;
 
                     case ToolCreateStatus.CapabilityUnavailable:

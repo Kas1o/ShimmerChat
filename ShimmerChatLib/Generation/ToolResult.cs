@@ -95,6 +95,9 @@ namespace ShimmerChatLib.Generation
         /// <summary>工具依赖的外部服务返回失败。</summary>
         public const string ServiceError = "TOOL_SERVICE_ERROR";
 
+        /// <summary>工具自身设置的执行超时到期（如 Shell 命令超时）。不是调用方取消。</summary>
+        public const string Timeout = "TOOL_TIMEOUT";
+
         /// <summary>工具声明的配置不可用。</summary>
         public const string ConfigInvalid = "TOOL_CONFIG_INVALID";
 

@@ -98,6 +98,10 @@ namespace ShimmerChatBuiltin.CodeAct
                         : "- Image output is disabled for this tool: Images.Add(...) and AddImageAsync(...) throw.\n") +
                     "- Ct is this round's cancellation token; pass it to async calls and call Ct.ThrowIfCancellationRequested() " +
                     "inside long loops (cancellation of synchronous user code cannot be forced by the host).\n" +
+                    "- For an external command that must be interruptible, prefer the dedicated shell tools " +
+                    "(run_cmd / run_windows_powershell / run_powershell / run_bash) when available: they kill " +
+                    "the whole process tree on cancellation. A raw Process.Start in a script does not observe " +
+                    "Ct by itself.\n" +
                     "- Env, Chat, Agent and KVData expose the current session. Fragments, SharedState and Api expose this " +
                     "round's already-built execution context: the context segments (Message / From / Metadata), the node " +
                     "shared state and the selected API setting (Api is null when no APISelectNode ran). Print(value) appends " +
