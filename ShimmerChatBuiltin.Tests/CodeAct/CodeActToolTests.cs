@@ -441,6 +441,111 @@ public class CodeActToolTests
     }
 
     [Fact]
+    public async Task Execute_TopLevelUsingVar_IsSupportedAndDisposesResource()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                class DisposableProbe : IDisposable
+                {
+                    public bool Disposed { get; private set; }
+                    public void Dispose() { Disposed = true; }
+                }
+
+                using var probe = new DisposableProbe();
+                probe
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Contain("\"Disposed\": true");
+    }
+
+    [Fact]
+    public async Task Execute_TopLevelAwaitUsingVar_IsSupportedWithTopLevelAwait()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                class AsyncDisposableProbe : IAsyncDisposable
+                {
+                    public bool Disposed { get; private set; }
+                    public ValueTask DisposeAsync()
+                    {
+                        Disposed = true;
+                        return ValueTask.CompletedTask;
+                    }
+                }
+
+                await using var probe = new AsyncDisposableProbe();
+                await Task.Yield();
+                probe
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Contain("\"Disposed\": true");
+    }
+
+    [Fact]
+    public async Task Execute_TopLevelUsingVar_KeepsTopLevelVariablesAndLocalFunctionWorking()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                using System.IO;
+                var before = 40;
+                using var stream = new MemoryStream();
+                var after = 2;
+                string Describe(Stream s) => s.CanRead ? "readable" : "not readable";
+                await Task.Yield();
+                $"{before + after}|{Describe(stream)}"
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Be("42|readable");
+    }
+
+    [Fact]
+    public async Task Execute_TopLevelUsingVar_AllowsVoidFinalExpression()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                using var stream = new MemoryStream();
+                Print("printed from script")
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Contain("[stdout]");
+        result.Content.Should().Contain("printed from script");
+    }
+
+    [Fact]
+    public async Task Execute_TopLevelUsingVar_StillReportsCompilationErrors()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        var result = await tool.ExecuteAsync(
+            Args("""
+                using var stream = new MemoryStream();
+                MissingSymbol
+                """),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Failed);
+        result.ErrorCode.Should().Be(ToolErrorCodes.CodeCompilationError);
+        result.ErrorMessage.Should().Contain("failed to compile");
+        result.Details.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
     public async Task Execute_UnknownTool_ListsAvailableTools()
     {
         var echo = Stub("echo", (_, _) => Task.FromResult(ToolResult.Ok("ok")));

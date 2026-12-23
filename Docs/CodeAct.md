@@ -98,6 +98,19 @@ if (SharedState.TryGetValue("need_image", out var need) && need is true)
 Api?.SupportsToolCalling
 ```
 
+### 2.2 顶层 using 声明
+
+脚本顶层可以直接使用 `using var` / `await using var`（以及显式类型的 using 声明，
+如 `using Stream stream = ...;`），资源会在脚本结束或提前 `return` 时释放。
+
+Roslyn Scripting 的解析器在脚本顶层会把 `using` 开头的语句误判为 using 指令，
+因此 `CodeActToolV2` 在检测到顶层 using 声明时，会把可执行语句放进一个代码块后再交给 Roslyn 编译；
+没有顶层 using 声明的脚本保持原样编译。该改写路径下：
+
+- 脚本已有的 using 指令与类型声明仍保留在块外；
+- 顶层变量声明按块内局部变量处理，顶层方法按块内局部函数处理；
+- 末表达式仍是脚本返回值；若末表达式是 `void` 表达式，会退回普通表达式语句（不返回值）。
+
 ---
 
 ## 3. 工具调用与图像输出

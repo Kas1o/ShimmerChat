@@ -83,7 +83,8 @@ namespace ShimmerChatBuiltin.CodeAct
                 name = ToolName,
                 description =
                     "Execute a complete C# script in-process with access to the current conversation environment. " +
-                    "Top-level statements are allowed. Inside the script:\n" +
+                    "Top-level statements are allowed. Top-level using var / await using var declarations are " +
+                    "supported and dispose their resources when the script completes. Inside the script:\n" +
                     "- await CallAsync(\"tool_name\", new { arg = value }) invokes a tool and returns its text result; " +
                     "it throws CodeActException when the tool reports a failure.\n" +
                     "- await CallToolAsync(\"tool_name\", args) returns the full ToolResult (Status / ErrorCode / Content) " +
@@ -114,7 +115,8 @@ namespace ShimmerChatBuiltin.CodeAct
                     {
                         name = "code",
                         type = ParameterType.String,
-                        description = "Complete C# script to execute. Top-level statements and top-level await are allowed; " +
+                        description = "Complete C# script to execute. Top-level statements, using var / await using var " +
+                                      "declarations and top-level await are allowed; " +
                                       "the value of the last expression is returned."
                     }, true),
                     (new ToolParameter
@@ -146,12 +148,49 @@ namespace ShimmerChatBuiltin.CodeAct
                 return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'code' is required and must not be empty.");
 
             var imports = ParseImports(arguments.@using);
+            var prepared = CodeActScriptPreprocessor.Prepare(code);
 
-            Script<object> script;
+            Script<object>? script = null;
+            List<Diagnostic>? primaryErrors = null;
+            List<Diagnostic>? reportedErrors = null;
+            string[] candidates = prepared.FallbackCode == null
+                ? [prepared.PrimaryCode]
+                : [prepared.PrimaryCode, prepared.FallbackCode];
+
             try
             {
                 var options = BuildScriptOptions(imports);
-                script = CSharpScript.Create<object>(code, options, typeof(CodeActGlobals));
+                for (var i = 0; i < candidates.Length; i++)
+                {
+                    var candidateScript = CSharpScript.Create<object>(
+                        candidates[i], options, typeof(CodeActGlobals));
+
+                    var diagnostics = candidateScript.Compile(ct);
+                    var errors = diagnostics
+                        .Where(d => d.Severity == DiagnosticSeverity.Error)
+                        .ToList();
+
+                    if (errors.Count == 0)
+                    {
+                        script = candidateScript;
+                        break;
+                    }
+
+                    if (i == 0)
+                    {
+                        primaryErrors = errors;
+                        reportedErrors = errors;
+
+                        // 预处理把末表达式改写成 return 表达式时，void 表达式会报 CS0029；
+                        // 只有这时才需要退回普通表达式语句的版本。其它编译错误不再重试。
+                        if (!prepared.HasFallback || !errors.Any(d => d.Id == "CS0029"))
+                            break;
+                    }
+                    else if (errors.Count < primaryErrors!.Count)
+                    {
+                        reportedErrors = errors;
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -159,25 +198,19 @@ namespace ShimmerChatBuiltin.CodeAct
                     $"Failed to create the C# script: {ex.Message}", ex.ToString());
             }
 
+            if (script == null)
+            {
+                var errors = reportedErrors ?? [];
+                var full = string.Join("\n", errors.Select(d => d.ToString()));
+                var message = string.Join("\n", errors.Select(d => d.ToString()));
+                return ToolResult.Fail(
+                    ToolErrorCodes.CodeCompilationError,
+                    "C# code failed to compile:\n" + Shorten(message, MaxCompilationMessageChars),
+                    full);
+            }
+
             try
             {
-                // 先编译再运行：把语法/引用错误变成可读的结构化失败，
-                // 而不是让异常从 RunAsync 里冒出来丢失诊断位置。
-                var diagnostics = script.Compile(ct);
-                var errors = diagnostics
-                    .Where(d => d.Severity == DiagnosticSeverity.Error)
-                    .ToList();
-
-                if (errors.Count > 0)
-                {
-                    var full = string.Join("\n", errors.Select(d => d.ToString()));
-                    var message = string.Join("\n", errors.Select(d => d.ToString()));
-                    return ToolResult.Fail(
-                        ToolErrorCodes.CodeCompilationError,
-                        "C# code failed to compile:\n" + Shorten(message, MaxCompilationMessageChars),
-                        full);
-                }
-
                 var globals = new CodeActGlobals(
                     _env,
                     _availableTools,
