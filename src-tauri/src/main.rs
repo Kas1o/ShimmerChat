@@ -1,9 +1,14 @@
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use tauri::Manager;
+
+/// 传给 .NET sidecar，声明 Tauri 的用户级应用数据目录（其下再放 Data/）。
+/// 普通 Web / 命令行启动不会设置它，因此仍使用应用目录下的 Data/ 或 Data:RootPath。
+const APP_DATA_DIR_ENV: &str = "SHIMMER_TAURI_APP_DATA_DIR";
 
 struct ServerState {
     child: Mutex<Option<Child>>,
@@ -27,19 +32,29 @@ pub fn run() {
                 Some(exe_path) => {
                     println!("[ShimmerChat] Starting server: {}", exe_path.display());
 
-                    match spawn_server(&exe_path) {
-                        Ok((child, port)) => {
-                            println!("[ShimmerChat] Server ready on port {}", port);
-                            let state = app.state::<ServerState>();
-                            *state.child.lock().unwrap() = Some(child);
+                    match resolve_app_data_dir(app) {
+                        Ok(app_data_dir) => {
+                            println!("[ShimmerChat] User data directory: {}", app_data_dir.display());
 
-                            let url = format!("http://127.0.0.1:{}", port);
-                            window
-                                .eval(&format!("window.location.replace('{}')", url))
-                                .ok();
+                            match spawn_server(&exe_path, &app_data_dir) {
+                                Ok((child, port)) => {
+                                    println!("[ShimmerChat] Server ready on port {}", port);
+                                    let state = app.state::<ServerState>();
+                                    *state.child.lock().unwrap() = Some(child);
+
+                                    let url = format!("http://127.0.0.1:{}", port);
+                                    window
+                                        .eval(&format!("window.location.replace('{}')", url))
+                                        .ok();
+                                }
+                                Err(e) => {
+                                    eprintln!("[ShimmerChat] Failed to start server: {}", e);
+                                    show_error(&window, &e);
+                                }
+                            }
                         }
                         Err(e) => {
-                            eprintln!("[ShimmerChat] Failed to start server: {}", e);
+                            eprintln!("[ShimmerChat] Failed to resolve user data directory: {}", e);
                             show_error(&window, &e);
                         }
                     }
@@ -121,8 +136,27 @@ fn find_server_binary(app: &tauri::App) -> Option<std::path::PathBuf> {
     None
 }
 
-fn spawn_server(exe_path: &std::path::Path) -> Result<(Child, u16), String> {
-    let working_dir = exe_path.parent().unwrap_or(std::path::Path::new("."));
+/// Tauri 用户级应用数据目录（Linux 为 `$XDG_DATA_HOME/com.shimmerchat.desktop` 或
+/// `~/.local/share/com.shimmerchat.desktop`）。Linux 安装目录只读，所以数据必须落到用户目录。
+/// 路径无法解析时显式报错，绝不回退到只读的安装目录。
+fn resolve_app_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Cannot resolve user data directory: {}", e))?;
+
+    if !dir.is_absolute() {
+        return Err(format!(
+            "User data directory is not absolute: {}",
+            dir.display()
+        ));
+    }
+
+    Ok(dir)
+}
+
+fn spawn_server(exe_path: &Path, app_data_dir: &Path) -> Result<(Child, u16), String> {
+    let working_dir = exe_path.parent().unwrap_or(Path::new("."));
 
     // 让 OS 分配一个空闲端口，再传给 .NET sidecar（通过 ASPNETCORE_URLS），
     // .NET 侧无需任何端口逻辑：收到就绑定该端口，没收到则走 appsettings 默认。
@@ -133,6 +167,7 @@ fn spawn_server(exe_path: &std::path::Path) -> Result<(Child, u16), String> {
     let mut child = Command::new(exe_path)
         .current_dir(working_dir)
         .env("ASPNETCORE_URLS", &url)
+        .env(APP_DATA_DIR_ENV, app_data_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

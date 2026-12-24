@@ -1,6 +1,6 @@
 # 数据存储说明
 
-ShimmerChat 的持久化数据全部位于应用目录下的 `Data/`。KV 数据、聊天消息、调试输出、向量库各自独立选择后端（LiteDB 或文件），互不影响。
+ShimmerChat 的持久化数据统一位于 `Data/` 根目录下。普通启动（Web / 命令行 / 开发）的 `Data/` 在应用目录下；Tauri 桌面版的 `Data/` 在当前用户的应用本地数据目录下。KV 数据、聊天消息、调试输出、向量库各自独立选择后端（LiteDB 或文件），互不影响。
 
 ---
 
@@ -25,9 +25,22 @@ Data/
 └── UserUploadImage/             # 用户上传 / 生成图像（以 /userimages 暴露）
 ```
 
-- `Data:RootPath`（`appsettings.json`）可以把整个 `Data/` 换到别处；绝对路径原样使用，相对路径按应用目录解析。
+- 普通启动可用 `Data:RootPath`（`appsettings.json`）把整个 `Data/` 换到别处；绝对路径原样使用，相对路径按应用目录解析。
+- Tauri 桌面版固定使用用户目录下的 `Data/`，忽略 `Data:RootPath`，详见下方「数据根目录」。
 - 各仓库的 `LocalFileStorage/<store>/` 目录在该仓库选择文件后端、执行迁移或首次启动做迁移检测时创建。
 - 图像引用只保存文件名，因此迁移目录不会破坏历史消息。
+
+### 数据根目录
+
+| 启动方式 | 数据根目录 |
+|----------|------------|
+| 普通启动（Web / 命令行 / 开发，非 Tauri） | `<应用目录>/Data/`；可由 `Data:RootPath` 改到别处，绝对路径原样使用，相对路径按应用目录解析 |
+| Tauri 桌面版 | `<Tauri 应用本地数据目录>/Data/`：Linux 为 `$XDG_DATA_HOME/com.shimmerchat.desktop/Data/`（未设置 `XDG_DATA_HOME` 时是 `~/.local/share/com.shimmerchat.desktop/Data/`），Windows 为 `%LOCALAPPDATA%\com.shimmerchat.desktop\Data\`，macOS 为 `~/Library/Application Support/com.shimmerchat.desktop/Data/` |
+
+- 用户目录只由 Tauri 壳解析（Tauri `app_local_data_dir()`：系统应用本地数据目录 + 标识符 `com.shimmerchat.desktop`），并通过环境变量 `SHIMMER_TAURI_APP_DATA_DIR` 注入 .NET sidecar；`Data/` 子目录仍由 `DataPaths` 追加，目录布局不变。
+- 普通启动不会设置该环境变量，因此默认的 `<应用目录>/Data/` 与 `Data:RootPath` 行为完全不受影响；手动设置该变量会被当作显式覆盖，解析规则与 Tauri 相同。
+- Tauri 启动时 `Data:RootPath` 不参与解析。环境变量为空或不是绝对路径时启动直接报错，不回退到安装目录；用户目录无法解析时桌面窗口显示启动错误。
+- `storage_settings.json`、迁移标记、数据库与图像全部跟随数据根目录，因此 Tauri 用户目录下的 `Data/` 是自包含的；备份、清理也针对该目录。
 
 ---
 
@@ -100,7 +113,19 @@ Data/
 
 ## 迁移
 
-### 1. 旧目录 → `Data/`（一次性布局迁移）
+### 1. Tauri 桌面版：安装目录 `Data/` → 用户目录 `Data/`
+
+旧版 Tauri 把 `Data/` 放在 sidecar 旁的安装目录（Linux 的 `.deb` 安装后即只读的 `/usr/lib/.../shimmer-server/Data/`），普通用户没有写权限。新版 Tauri 首次启动时自动迁移：
+
+- 仅当用户目录的 `Data/` 不存在或为空目录、且安装目录的旧 `Data/` 存在时执行；非 Tauri 启动不会执行。
+- 先把旧目录**完整复制**到用户目录同级的临时目录，成功后再整体改名为目标 `Data/`，不会出现只复制一半就被当作正式数据的情况。
+- 复制时恢复当前用户的写权限；旧安装目录里的文件若带只读属性/权限位，迁到用户目录后仍可正常打开写入，旧文件本身不被修改。
+- 旧目录只复制、不删除，确认用户目录数据无误后可自行清理。
+- 用户目录的 `Data/` 已有数据时跳过迁移，绝不用旧安装目录里的副本覆盖新数据。
+- 迁移失败会清理临时目录并中止启动；修复权限或磁盘空间后重启会重新尝试。
+- 此迁移只负责搬移 `Data/` 整棵树；`Data/` 内部的旧目录结构迁移（下一节）和存储后端迁移仍在之后照常执行。
+
+### 2. 旧目录 → `Data/`（一次性布局迁移）
 
 升级到新版本后首次启动会自动执行，旧目录**只复制、不删除**：
 
@@ -130,7 +155,7 @@ Data/
 - **同一仓库两边都有数据时不会猜测或自动迁移**：启动直接报错并中止，要求先显式指定该仓库的 `StorageType`（改 `appsettings.json` 的 `KVDataStorage`，或手工创建 `storage_settings.json`）。这样不会因选错后端覆盖或“看不见”另一份数据。
 - 旧配置为 `LiteDB` 时，布局迁移会自动补齐 `KVData` / `ChatMessage` / `DebugOutput` 的迁移标记，避免启动时又拿旧文件存储覆盖 LiteDB 中的新数据。
 
-### 2. 同一仓库切换后端（按仓库独立）
+### 3. 同一仓库切换后端（按仓库独立）
 
 每个仓库按自己的 `AutoMigrateFrom → StorageType` 执行，迁移记录写在 `Data/.migration_marker`（按仓库隔离）：
 
@@ -148,11 +173,11 @@ Data/
 - 消息与调试输出的迁移会先清空目标仓库再按原 Id 导入，重复执行不会产生重复条目。
 - 迁移失败会中止启动且不写标记，下次启动自动重试。
 
-### 3. 从旧版迁移标记读取
+### 4. 从旧版迁移标记读取
 
 旧版单对象标记（`KVData/.migration_marker`）仍会被读取，仅映射为 `KVData` 仓库的记录；新写入一律落到 `Data/.migration_marker`。
 
-### 4. 向量后端切换
+### 5. 向量后端切换
 
 `LiteDb` / `File` / `InMemory` 之间不会自动搬运向量数据。切换后 `IVectorStoreService.StoreIdentity` 变化，
 记忆索引会被判定为未就绪；在设置页重建索引即可，记忆文本（`memory.db`）不受影响。
@@ -161,7 +186,7 @@ Data/
 
 ## 建议
 
-- **备份**：直接复制整个 `Data/` 即可；LiteDB 后端请连同 `*-log.db` 一起复制。
+- **备份**：直接复制整个 `Data/` 即可（Tauri 桌面版复制用户目录下的 `Data/`，见「数据根目录」）；LiteDB 后端请连同 `*-log.db` 一起复制。
 - **生产环境**：KV / 消息 / 调试输出推荐 LiteDB；向量按规模在 `LiteDb` 与 `File` 之间选择。
 - **开发调试**：把对应仓库切到 `LocalFileStorage` 可直接查看 / 修改 JSON。
 - **不要**在运行中手动移动或删除 `Data/` 下的数据库文件；先停止应用。

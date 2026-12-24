@@ -58,6 +58,28 @@ public sealed class DataPathsTests
     }
 
     [Fact]
+    public void Create_WithTauriAppDataDirectory_UsesDataUnderUserDirectoryAndIgnoresConfiguredRoot()
+    {
+        var userDirectory = Path.Combine(_base, "home", ".local", "share", "com.shimmerchat.desktop");
+
+        var paths = DataPaths.Create(Path.Combine(_base, "bin"), "elsewhere", userDirectory);
+
+        paths.Root.Should().Be(Path.GetFullPath(Path.Combine(userDirectory, DataPaths.DefaultRootDirectoryName)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("relative/user-data")]
+    public void Create_WithInvalidTauriAppDataDirectory_FailsExplicitly(string invalidDirectory)
+    {
+        var act = () => DataPaths.Create(_base, null, invalidDirectory);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{DataPaths.TauriAppDataDirectoryEnvironmentVariable}*");
+    }
+
+    [Fact]
     public void EnsureDirectories_CreatesOnlyStableRoots()
     {
         var paths = DataPaths.Create(_base, null);

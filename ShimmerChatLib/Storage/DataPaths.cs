@@ -7,8 +7,9 @@ namespace ShimmerChatLib.Storage
     ///（LiteDBKVData / KVData / ChatMessages / DebugOutput / VectorStore / Memory / UserUploadImage）。
     /// </para>
     /// <para>
-    /// 根目录默认是应用目录下的 <c>Data/</c>，可由 appsettings 的 <c>Data:RootPath</c> 覆盖；
-    /// 相对路径按应用目录解析。
+    /// 普通启动（Web / 命令行）的根目录默认是应用目录下的 <c>Data/</c>，可由 appsettings 的
+    /// <c>Data:RootPath</c> 覆盖，相对路径按应用目录解析。Tauri 桌面壳启动 sidecar 时会传入
+    /// 用户级应用数据目录，此时根目录改为该用户目录下的 <c>Data/</c>，不受 <c>Data:RootPath</c> 影响。
     /// </para>
     /// </summary>
     public sealed class DataPaths
@@ -30,6 +31,12 @@ namespace ShimmerChatLib.Storage
 
         /// <summary>storage_settings.json 的配置节名。</summary>
         public const string RootConfigurationKey = "Data:RootPath";
+
+        /// <summary>
+        /// Tauri 桌面壳传给 sidecar 的用户级应用数据目录。只有 Tauri 启动子进程时会设置；
+        /// 普通 Web / 命令行启动不设置，继续按应用目录与 <c>Data:RootPath</c> 解析。
+        /// </summary>
+        public const string TauriAppDataDirectoryEnvironmentVariable = "SHIMMER_TAURI_APP_DATA_DIR";
 
         public const string KvDataDatabaseFileName = "kvdata.db";
         public const string ChatMessageDatabaseFileName = "chat_message.db";
@@ -90,10 +97,33 @@ namespace ShimmerChatLib.Storage
         /// <summary>
         /// 按「应用目录 + 可选的 Data:RootPath」解析布局。配置为空时使用 <c>Data</c>；
         /// 绝对路径原样使用，相对路径按应用目录解析。
+        /// <para>
+        /// <paramref name="tauriAppDataDirectory"/> 是 Tauri 桌面壳注入的用户级应用数据目录：
+        /// 为 null 时表示非 Tauri 启动，行为与旧版完全一致；非 null 时根目录固定为用户目录下的
+        /// <c>Data/</c>，并忽略 <paramref name="configuredRoot"/>。它必须是绝对路径，避免数据重新落回
+        /// 只读的应用安装目录。
+        /// </para>
         /// </summary>
-        public static DataPaths Create(string baseDirectory, string? configuredRoot)
+        public static DataPaths Create(
+            string baseDirectory,
+            string? configuredRoot,
+            string? tauriAppDataDirectory = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+
+            if (tauriAppDataDirectory is not null)
+            {
+                if (string.IsNullOrWhiteSpace(tauriAppDataDirectory))
+                    throw new InvalidOperationException(
+                        $"环境变量 {TauriAppDataDirectoryEnvironmentVariable} 不能为空；它必须是当前用户可写的绝对目录。");
+
+                var userDirectory = tauriAppDataDirectory.Trim();
+                if (!Path.IsPathFullyQualified(userDirectory))
+                    throw new InvalidOperationException(
+                        $"环境变量 {TauriAppDataDirectoryEnvironmentVariable} 必须是绝对路径，实际为：{tauriAppDataDirectory}");
+
+                return new DataPaths(Path.Combine(userDirectory, DefaultRootDirectoryName));
+            }
 
             var relative = string.IsNullOrWhiteSpace(configuredRoot)
                 ? DefaultRootDirectoryName

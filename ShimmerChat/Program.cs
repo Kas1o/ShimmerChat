@@ -30,10 +30,27 @@ var builder = WebApplication.CreateBuilder(args);
 
 // 数据布局：所有持久化数据都在 Data/ 下。必须在任何数据库被打开前确定，
 // 并在服务注册前完成旧目录结构的迁移。
+var configuredDataRoot = builder.Configuration[DataPaths.RootConfigurationKey];
+var tauriAppDataDirectory = Environment.GetEnvironmentVariable(
+    DataPaths.TauriAppDataDirectoryEnvironmentVariable);
 var dataPaths = DataPaths.Create(
     AppContext.BaseDirectory,
-    builder.Configuration[DataPaths.RootConfigurationKey]);
+    configuredDataRoot,
+    tauriAppDataDirectory);
+
+if (tauriAppDataDirectory is not null)
+{
+    // 旧版 Tauri 把 Data/ 放在 sidecar 旁的安装目录。升级后先把旧数据复制到用户目录，
+    // 避免读取新目录时看到空数据；非 Tauri 启动不会进入此分支。
+    var legacyTauriPaths = DataPaths.Create(AppContext.BaseDirectory, configuredDataRoot);
+    TauriDataRootMigrator.Migrate(
+        legacyTauriPaths.Root,
+        dataPaths,
+        message => Console.WriteLine($"[Storage] {message}"));
+}
+
 DataPaths.Configure(dataPaths);
+Console.WriteLine($"[Storage] 数据根目录：{dataPaths.Root}");
 
 var storageSettingsStore = new StorageSettingsStore(dataPaths);
 var legacyStoreConfig = builder.Configuration.GetSection("KVDataStorage").Get<StoreStorageConfig>();
