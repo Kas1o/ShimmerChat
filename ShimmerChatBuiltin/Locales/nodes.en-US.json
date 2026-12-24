@@ -63,6 +63,10 @@
   "node.web_search_tool_set.desc": "Adds the search tool, and the fetch tool when the provider supports it, to this generation",
   "node.codeact": "CodeAct C#",
   "node.codeact.desc": "Adds a C# code-execution tool. Scripts can call every tool available in this round, observe cancellation, and put tool images into the result container manually when image output is enabled. Place it anywhere in the pre-generation tree; tools added later in the same round are still callable.",
+  "node.csharp_script": "Run C# (Pre-Generation)",
+  "node.csharp_script.desc": "Directly runs a trusted C# script at this position with read/write access to this round's pre-generation environment (Fragments / Tools / API / SharedState / Persistent, etc.). Scripts run in-process with full trust and no sandbox; compilation failures and exceptions fail explicitly, and runtime failures do not roll back side effects that already happened.",
+  "node.post_csharp_script": "Run C# (Post-Generation)",
+  "node.post_csharp_script.desc": "Directly runs a trusted C# script at this position with read/write access to this round's response, conversation and loop control state (ResponseText / ResponseMessage / LoopDirective / SharedState, etc.). Scripts run in-process with full trust and no sandbox; compilation failures and exceptions fail explicitly, and runtime failures do not roll back side effects that already happened.",
   "node.markdown_render": "Markdown Render",
   "node.markdown_render.desc": "Renders message text to HTML with Markdig, with pipe tables and math formulas (KStyleMath) as toggles",
   "node.render_if": "Render If",
@@ -213,5 +217,8 @@
   "node_err.decision_input_code_compile_failed": "Custom input code failed to compile: {0}",
   "node_err.decision_input_code_runtime_failed": "Custom input code failed at runtime: {0}",
   "node_err.decision_input_code_empty_result": "Custom input code returned an empty result; the final expression must return a non-empty string.",
+  "node_err.csharp_script_code_empty": "C# script cannot be empty.",
+  "node_err.csharp_script_compile_failed": "C# script failed to compile: {0}",
+  "node_err.csharp_script_runtime_failed": "C# script failed at runtime: {0}",
   "node_err.template_render_failed": "Template rendering failed: {0}"
 }

@@ -127,6 +127,7 @@ PostChat.Remove(env, target);
 | `PostToolCallNode` | **执行本轮工具调用**，结果写入对话并置 `Continue` |
 | `PostLoopDirectiveNode` | 显式设置循环指令 |
 | `PostMessageNode` | 追加消息，或覆盖本轮响应文本 |
+| `PostCSharpScriptNode` | 直接执行可信 C# 脚本，可改写响应、操作对话并设置循环指令（见 [CSharpScriptNodes.md](CSharpScriptNodes.md)） |
 | `PostIfNode` | 按响应文本 / 工具名 / 共享状态 / KV 条件分支，支持数值相等、包含与大于/小于比较 |
 | `PostFallbackExecuteNode` | 按顺序尝试后处理回退列表，返回第一个成功结果；全部失败则本轮失败 |
 | `PostContextLengthFromUsageNode` | 从本轮生成元信息读取总上下文长度（目前支持 OpenAI Chat Completion `usage.total_tokens`）并写入 SharedState |

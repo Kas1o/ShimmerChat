@@ -1,11 +1,8 @@
-using System.Reflection;
 using System.Text;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Scripting;
 using Microsoft.CodeAnalysis.Scripting;
 using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
+using ShimmerChatBuiltin.CSharpScripting;
 using ShimmerChatLib.Generation;
 
 namespace ShimmerChatBuiltin.CodeAct
@@ -33,23 +30,9 @@ namespace ShimmerChatBuiltin.CodeAct
         /// <summary>返回给模型的文本上限；超出部分显式截断并标注。</summary>
         public const int MaxResultChars = 64_000;
 
-        /// <summary>编译错误回给模型的文本上限；完整诊断放入 Details。</summary>
-        private const int MaxCompilationMessageChars = 8_000;
-
         private static readonly string[] DefaultImports =
         [
-            "System",
-            "System.Collections.Generic",
-            "System.IO",
-            "System.Linq",
-            "System.Text",
-            "System.Threading",
-            "System.Threading.Tasks",
-            "Newtonsoft.Json",
-            "ShimmerChatLib",
-            "ShimmerChatLib.Generation",
-            "ShimmerChatLib.Interface",
-            "SharperLLM.Util",
+            .. CSharpScriptRunner.BaseImports,
             "ShimmerChatBuiltin.CodeAct"
         ];
 
@@ -147,70 +130,21 @@ namespace ShimmerChatBuiltin.CodeAct
             if (string.IsNullOrWhiteSpace(code))
                 return ToolResult.Fail(ToolErrorCodes.InvalidArguments, "'code' is required and must not be empty.");
 
-            var imports = ParseImports(arguments.@using);
-            var prepared = CodeActScriptPreprocessor.Prepare(code);
+            var imports = CSharpScriptRunner.ParseImports(arguments.@using);
+            var options = CSharpScriptRunner.CreateOptions(DefaultImports.Concat(imports));
+            var compilation = CSharpScriptRunner.Compile(code, options, typeof(CodeActGlobals), ct);
 
-            Script<object>? script = null;
-            List<Diagnostic>? primaryErrors = null;
-            List<Diagnostic>? reportedErrors = null;
-            string[] candidates = prepared.FallbackCode == null
-                ? [prepared.PrimaryCode]
-                : [prepared.PrimaryCode, prepared.FallbackCode];
-
-            try
+            if (compilation.Script == null)
             {
-                var options = BuildScriptOptions(imports);
-                for (var i = 0; i < candidates.Length; i++)
-                {
-                    var candidateScript = CSharpScript.Create<object>(
-                        candidates[i], options, typeof(CodeActGlobals));
-
-                    var diagnostics = candidateScript.Compile(ct);
-                    var errors = diagnostics
-                        .Where(d => d.Severity == DiagnosticSeverity.Error)
-                        .ToList();
-
-                    if (errors.Count == 0)
-                    {
-                        script = candidateScript;
-                        break;
-                    }
-
-                    if (i == 0)
-                    {
-                        primaryErrors = errors;
-                        reportedErrors = errors;
-
-                        // 预处理把末表达式改写成 return 表达式时，void 表达式会报 CS0029；
-                        // 只有这时才需要退回普通表达式语句的版本。其它编译错误不再重试。
-                        if (!prepared.HasFallback || !errors.Any(d => d.Id == "CS0029"))
-                            break;
-                    }
-                    else if (errors.Count < primaryErrors!.Count)
-                    {
-                        reportedErrors = errors;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                return ToolResult.Fail(ToolErrorCodes.CodeCompilationError,
-                    $"Failed to create the C# script: {ex.Message}", ex.ToString());
-            }
-
-            if (script == null)
-            {
-                var errors = reportedErrors ?? [];
-                var full = string.Join("\n", errors.Select(d => d.ToString()));
-                var message = string.Join("\n", errors.Select(d => d.ToString()));
                 return ToolResult.Fail(
                     ToolErrorCodes.CodeCompilationError,
-                    "C# code failed to compile:\n" + Shorten(message, MaxCompilationMessageChars),
-                    full);
+                    "C# code failed to compile:\n" + compilation.ErrorMessage,
+                    compilation.ErrorDetails);
             }
 
             try
             {
+                var script = compilation.Script;
                 var globals = new CodeActGlobals(
                     _env,
                     _availableTools,
@@ -237,7 +171,8 @@ namespace ShimmerChatBuiltin.CodeAct
             {
                 return ToolResult.Fail(
                     ToolErrorCodes.CodeCompilationError,
-                    "C# code failed to compile:\n" + Shorten(ex.Message, MaxCompilationMessageChars),
+                    "C# code failed to compile:\n" +
+                    CSharpScriptRunner.Shorten(ex.Message, CSharpScriptRunner.MaxCompilationMessageChars),
                     ex.Diagnostics != null
                         ? string.Join("\n", ex.Diagnostics.Select(d => d.ToString()))
                         : ex.ToString());
@@ -324,69 +259,6 @@ namespace ShimmerChatBuiltin.CodeAct
             return type.GetProperty("Result")?.GetValue(task);
         }
 
-        private static ScriptOptions BuildScriptOptions(IReadOnlyList<string> extraImports)
-        {
-            var options = ScriptOptions.Default
-                .WithOptimizationLevel(OptimizationLevel.Release)
-                .AddImports(DefaultImports)
-                .AddImports(extraImports);
-
-            // ScriptOptions.Default 已带一套基础引用；只补缺失的宿主程序集，按文件路径去重，
-            // 避免"同一程序集引用两次"导致编译错误。
-            var existing = new HashSet<string>(
-                options.MetadataReferences.Select(r => r.Display ?? ""),
-                StringComparer.OrdinalIgnoreCase);
-
-            Assembly[] assemblies =
-            [
-                typeof(object).Assembly,
-                typeof(Enumerable).Assembly,
-                typeof(Task).Assembly,
-                typeof(StringBuilder).Assembly,
-                typeof(JsonConvert).Assembly,
-                typeof(ToolResult).Assembly,
-                typeof(CodeActGlobals).Assembly,
-
-                // 脚本要读 Fragments 里的 ChatMessage / PromptBuilder.From，
-                // 因此 SharperLLM.Util 既进默认导入，也必须有对应的元数据引用。
-                typeof(SharperLLM.Util.ChatMessage).Assembly,
-
-                // 常用 BCL 程序集：ScriptOptions.Default 不保证包含它们，
-                // 缺引用时脚本会得到“找不到类型”的编译错误。
-                typeof(System.Net.Http.HttpClient).Assembly,
-                typeof(System.Text.Json.JsonSerializer).Assembly,
-                typeof(System.Text.RegularExpressions.Regex).Assembly,
-                typeof(System.Diagnostics.Process).Assembly,
-                typeof(System.Security.Cryptography.SHA256).Assembly,
-                typeof(System.IO.Compression.ZipFile).Assembly,
-                typeof(System.Xml.Linq.XDocument).Assembly,
-                typeof(System.Xml.XmlDocument).Assembly,
-                typeof(System.Collections.Concurrent.ConcurrentDictionary<,>).Assembly
-            ];
-
-            foreach (var assembly in assemblies)
-            {
-                var location = assembly.Location;
-                if (string.IsNullOrEmpty(location) || !existing.Add(location))
-                    continue;
-
-                options = options.AddReferences(assembly);
-            }
-
-            return options;
-        }
-
-        private static List<string> ParseImports(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-                return [];
-
-            return raw
-                .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-        }
-
         private string DescribeAvailableTools()
         {
             var names = new List<string>();
@@ -412,9 +284,6 @@ namespace ShimmerChatBuiltin.CodeAct
 
             return names.Count == 0 ? "(none)" : string.Join(", ", names);
         }
-
-        private static string Shorten(string text, int maxChars) =>
-            text.Length <= maxChars ? text : text[..maxChars] + $"\n[...truncated, {text.Length} chars total]";
 
         private sealed class CodeActArguments
         {

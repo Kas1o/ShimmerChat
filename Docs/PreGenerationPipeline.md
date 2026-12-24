@@ -140,6 +140,7 @@ public class PreGenerationPreset
 | `ToolPresetNode` | 按 `PresetId` 加载预设中的工具列表（留空时用 `IsDefault` 的预设） |
 | `ToolInstantiateNode` | 实例化单个工具 |
 | `CodeActNode` | 加入 CodeAct C# 工具，脚本可调用本轮全部工具，并读取已构建的上下文（Fragments / SharedState / API，见 [CodeAct.md](CodeAct.md)） |
+| `CSharpScriptNode` | 直接执行可信 C# 脚本，可读写本轮前生成环境（见 [CSharpScriptNodes.md](CSharpScriptNodes.md)） |
 | `IfNode` / `AdvancedIfNode` | 条件分支（`IfNode` 支持数值大于/小于等比较，`AdvancedIfNode` 支持 C# 表达式） |
 | `FallbackExecuteNode` | 按顺序执行回退列表，返回第一个成功结果 |
 | `SubAgentNode` | 嵌套子代理调用 |
@@ -339,6 +340,12 @@ public static class NodeErrorCodes
 
     /// <summary>compact 摘要的哈希与当前会话前缀不一致。</summary>
     public const string CompactHashMismatch = "COMPACT_HASH_MISMATCH";
+
+    /// <summary>直接执行 C# 的前/后生成节点：脚本编译失败。</summary>
+    public const string CSharpScriptCompileError = "CSHARP_SCRIPT_COMPILE_ERROR";
+
+    /// <summary>直接执行 C# 的前/后生成节点：脚本运行期抛出未处理异常。</summary>
+    public const string CSharpScriptRuntimeError = "CSHARP_SCRIPT_RUNTIME_ERROR";
 }
 ```
 

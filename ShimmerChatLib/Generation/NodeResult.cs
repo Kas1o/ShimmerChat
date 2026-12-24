@@ -119,5 +119,11 @@ namespace ShimmerChatLib.Generation
 
         /// <summary>节点的 Scriban 模板无法解析或渲染。</summary>
         public const string TemplateRenderError = "TEMPLATE_RENDER_ERROR";
+
+        /// <summary>直接执行 C# 的前/后生成节点：脚本编译失败。</summary>
+        public const string CSharpScriptCompileError = "CSHARP_SCRIPT_COMPILE_ERROR";
+
+        /// <summary>直接执行 C# 的前/后生成节点：脚本运行期抛出未处理异常。</summary>
+        public const string CSharpScriptRuntimeError = "CSHARP_SCRIPT_RUNTIME_ERROR";
     }
 }

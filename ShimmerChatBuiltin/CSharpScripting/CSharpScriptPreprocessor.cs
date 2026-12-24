@@ -3,13 +3,13 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace ShimmerChatBuiltin.CodeAct
+namespace ShimmerChatBuiltin.CSharpScripting
 {
     /// <summary>
     /// 预处理后的脚本源码。<see cref="FallbackCode"/> 仅在末表达式是 void 时使用：
     /// 把末表达式移入代码块后不能再直接写成 <c>return expr;</c>，需要退回普通表达式语句。
     /// </summary>
-    internal sealed record CodeActPreparedScript(string PrimaryCode, string? FallbackCode)
+    internal sealed record PreparedCSharpScript(string PrimaryCode, string? FallbackCode)
     {
         public bool HasFallback => FallbackCode != null;
     }
@@ -25,13 +25,13 @@ namespace ShimmerChatBuiltin.CodeAct
     /// 没有顶层 using 声明时原样返回，不改变既有脚本的编译方式。
     /// </para>
     /// </summary>
-    internal static class CodeActScriptPreprocessor
+    internal static class CSharpScriptPreprocessor
     {
-        public static CodeActPreparedScript Prepare(string code)
+        public static PreparedCSharpScript Prepare(string code)
         {
             // 绝大多数脚本没有 using 关键字；避免为它们多做一次语法解析。
             if (!code.Contains("using", StringComparison.Ordinal))
-                return new CodeActPreparedScript(code, null);
+                return new PreparedCSharpScript(code, null);
 
             var regularRoot = CSharpSyntaxTree.ParseText(
                     code,
@@ -54,7 +54,7 @@ namespace ShimmerChatBuiltin.CodeAct
             }
 
             if (usingDeclarationsByEnd.Count == 0)
-                return new CodeActPreparedScript(code, null);
+                return new PreparedCSharpScript(code, null);
 
             // 把顶层 using 声明整条遮成独立占位语句后，Script 解析器才能继续分类其余成员
             // （方法、类型、字段、全局语句）；所有 Span 仍与原始代码一一对应。
@@ -66,7 +66,7 @@ namespace ShimmerChatBuiltin.CodeAct
             var primary = Rewrite(code, scriptRoot, usingDeclarationsByEnd, captureReturnValue: true);
             var fallback = Rewrite(code, scriptRoot, usingDeclarationsByEnd, captureReturnValue: false);
 
-            return new CodeActPreparedScript(primary, string.Equals(primary, fallback, StringComparison.Ordinal) ? null : fallback);
+            return new PreparedCSharpScript(primary, string.Equals(primary, fallback, StringComparison.Ordinal) ? null : fallback);
         }
 
         private static string Rewrite(
