@@ -76,6 +76,7 @@ public class GenerationSessionService
         session.Cancel();
         CancelPendingInteractions(session, "generation_cancelled");
         var running = run?.RunningTask ?? session.RunningTask;
+        var timedOut = false;
         if (running != null)
         {
             try
@@ -84,6 +85,7 @@ public class GenerationSessionService
             }
             catch (TimeoutException)
             {
+                timedOut = true;
                 // 工具违约（不响应取消）：记录并继续清理，绝不在此无限等待
                 _logger.LogError(
                     "[GenerationSessionService] Session {ChatGuid} did not stop within {Seconds}s; " +
@@ -96,9 +98,21 @@ public class GenerationSessionService
             }
         }
 
+        if (timedOut && run != null && session.AbandonRun(run))
+        {
+            // 超时任务已被移出当前运行；立刻推进写代际，使它之后的任何写入都被拒绝，
+            // 而不是等到下一次生成开始才失效。同一 Chat 实例上的 UI 写入仍持有最新代际。
+            session.Chat?.ClaimWriteLease();
+            session.IsActive = false;
+            session.Phase = null;
+            if (session.Chat != null)
+                FinalizeInterruptedMessages(session.Chat, "generation_replaced");
+            session.NotifyStateChanged();
+            session.NotifyGenerationCompleted();
+        }
         // 等待期间可能已经有新运行接管会话；旧运行的清理不能改写新运行的状态，
         // 也不能把新运行的消息标成 Completed。
-        if (run == null || session.IsRunCurrent(run))
+        else if (run == null || session.IsRunCurrent(run))
         {
             session.IsActive = false;
             session.Phase = null;
@@ -123,6 +137,7 @@ public class GenerationSessionService
         session.Cancel();
         CancelPendingInteractions(session, "generation_stopped");
         var running = run?.RunningTask ?? session.RunningTask;
+        var timedOut = false;
         if (running != null)
         {
             try
@@ -131,6 +146,7 @@ public class GenerationSessionService
             }
             catch (TimeoutException)
             {
+                timedOut = true;
                 _logger.LogError(
                     "[GenerationSessionService] Session {ChatGuid} did not stop within {Seconds}s; " +
                     "a tool is ignoring cancellation. Continuing with cleanup, the task is left running.",
@@ -142,7 +158,19 @@ public class GenerationSessionService
             }
         }
 
-        if (run == null || session.IsRunCurrent(run))
+        if (timedOut && run != null && session.AbandonRun(run))
+        {
+            // 与 CancelPreviousGenerationAsync 相同：停止返回后旧任务立即失去写所有权，
+            // 即使它稍后才从阻塞调用中恢复，也不能再改动已停止的对话。
+            session.Chat?.ClaimWriteLease();
+            session.IsActive = false;
+            session.Phase = null;
+            if (session.Chat != null)
+                FinalizeInterruptedMessages(session.Chat, "generation_stopped");
+            session.NotifyStateChanged();
+            session.NotifyGenerationCompleted();
+        }
+        else if (run == null || session.IsRunCurrent(run))
         {
             session.IsActive = false;
             session.Phase = null;

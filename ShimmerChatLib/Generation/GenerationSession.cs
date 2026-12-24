@@ -141,6 +141,23 @@ public class GenerationSession
     }
 
     /// <summary>
+    /// 停止等待超时后把仍在运行的任务移出当前运行集合，让它之后的回调与收尾
+    /// 都按旧运行处理；取消源仍由该任务自己的 finally 在真正结束时释放。
+    /// </summary>
+    internal bool AbandonRun(GenerationRun run)
+    {
+        lock (_runGate)
+        {
+            if (_activeRunId != run.Id)
+                return false;
+
+            _runs.Remove(run);
+            _activeRunId = 0;
+            return true;
+        }
+    }
+
+    /// <summary>
     /// 结束一次运行并返回它是否仍是当前运行。旧运行收尾时只能清理自己的句柄，
     /// 不能清空、取消或通知属于新运行的会话状态。
     /// </summary>

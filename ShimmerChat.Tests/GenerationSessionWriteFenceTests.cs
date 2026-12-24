@@ -257,4 +257,55 @@ public class GenerationSessionWriteFenceTests
         chat.Messages.Last().GenerationState.Should().Be(MessageGenerationState.Completed);
         chat.ValidateTree().Should().BeNull();
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimedOutCancellation_ImmediatelyFencesOldRunAndAllowsNextTurn(bool replaceViaNewSend)
+    {
+        var chat = new Chat { Name = "timeout" };
+        chat.AddMessage(new Message { sender = Sender.User, timestamp = DateTime.UtcNow, Content = "root" });
+
+        var kv = new FakeKV();
+        var agent = Agent.Create("agent", "");
+        agent.Save(kv);
+        var manager = new ControlledManager();
+        var service = new GenerationSessionService(
+            manager, new Mock<IMessageStoreService>().Object, kv, Mock.Of<ILocService>(),
+            Mock.Of<IToolInteractionService>(), Mock.Of<ILogger<GenerationSessionService>>());
+
+        var session = service.GetOrCreateSession(chat.Guid.ToString(), agent.Guid.ToString());
+        service.StartGeneration(session, agent, chat);
+        await manager.FirstEntered.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 工具不响应取消：停止或发送新消息前的取消等待超时后返回，但旧任务仍在后台。
+        if (replaceViaNewSend)
+            await service.CancelPreviousGenerationAsync(chat.Guid.ToString());
+        else
+            await service.StopGeneration(chat.Guid.ToString());
+        session.IsActive.Should().BeFalse();
+
+        // 即使尚未开始下一轮生成，旧任务恢复后也不能再写入已停止的对话。
+        manager.Release();
+        await manager.FirstFinished.WaitAsync(TimeSpan.FromSeconds(5));
+        manager.StaleWriteBlocked.Should().BeTrue("停止超时后旧任务必须立即失去写所有权");
+        manager.StaleWriteSucceeded.Should().BeFalse();
+        chat.Messages.Select(m => m.Content).Should().Equal("root");
+        session.IsActive.Should().BeFalse();
+
+        // 同一 Chat 实例仍属于当前所有者：可以追加消息并启动下一轮生成。
+        var nextUser = new Message { sender = Sender.User, timestamp = DateTime.UtcNow, Content = "next" };
+        chat.AddMessage(nextUser);
+        chat.SaveMessage(Mock.Of<IMessageStoreService>(), nextUser);
+
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.GenerationCompleted += () => completed.TrySetResult();
+        service.StartGeneration(session, agent, chat);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        session.IsActive.Should().BeFalse();
+        chat.Messages.Select(m => m.Content).Should().Equal("root", "next", "new-generation");
+        chat.Messages.Should().OnlyContain(m => m.GenerationState == MessageGenerationState.Completed);
+        chat.ValidateTree().Should().BeNull();
+    }
 }
