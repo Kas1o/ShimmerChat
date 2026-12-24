@@ -352,6 +352,96 @@ public class AutoCompactNodeTests : CompactionTestBase
         chat.Messages[2].sender.Should().Be(Sender.AI);
         chat.Messages[3].sender.Should().Be(Sender.ToolResult);
     }
+
+    [Fact]
+    public async Task UseScriban_RendersStructuredMessagesIntoPrompt()
+    {
+        var client = new FakeCompactChatClient();
+        var chat = ChatWith(
+            Msg(Sender.User, "old-0"),
+            Msg(Sender.AI, "old-1"),
+            Msg(Sender.User, "old-2"),
+            Msg(Sender.User, "kept"));
+        var node = new AutoCompactNode
+        {
+            MinMessages = 3,
+            MinChars = int.MaxValue,
+            KeepRecentMessages = 1,
+            UseScriban = true,
+            Template = "COUNT={{ message_count }}|" +
+                       "{{ for message in messages }}{{ message.role }}:{{ message.content }};{{ end }}"
+        };
+
+        var result = await node.ExecuteAsync(Pre(chat, client));
+
+        result.Success.Should().BeTrue();
+        client.Requests.Should().ContainSingle();
+        client.Requests[0].Messages.Single().Item1.Content
+            .Should().Be("COUNT=3|User:old-0;Assistant:old-1;User:old-2;");
+        chat.Messages.Should().Contain(message => message.Content == "SUMMARY");
+    }
+
+    [Fact]
+    public async Task UseScribanInvalid_FailsBeforeCallingApiOrChangingChat()
+    {
+        var client = new FakeCompactChatClient();
+        var chat = ChatWith(Msg(Sender.User, "old-0"), Msg(Sender.AI, "old-1"), Msg(Sender.User, "kept"));
+        var before = chat.Messages.Select(message => message.Id).ToList();
+        var node = new AutoCompactNode
+        {
+            MinMessages = 2,
+            MinChars = int.MaxValue,
+            KeepRecentMessages = 1,
+            UseScriban = true,
+            Template = "{{ missing_value }}"
+        };
+
+        var result = await node.ExecuteAsync(Pre(chat, client));
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Details.Should().NotBeNullOrWhiteSpace();
+        client.Requests.Should().BeEmpty();
+        chat.Messages.Select(message => message.Id).Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task UseScriban_DefaultTemplateProducesSamePromptAsLegacy()
+    {
+        var legacyClient = new FakeCompactChatClient();
+        var legacyChat = ChatWith(
+            Msg(Sender.User, "old-0"),
+            Msg(Sender.AI, "old-1"),
+            Msg(Sender.User, "old-2"),
+            Msg(Sender.User, "kept"));
+        var legacyNode = new AutoCompactNode
+        {
+            MinMessages = 3,
+            MinChars = int.MaxValue,
+            KeepRecentMessages = 1
+        };
+        (await legacyNode.ExecuteAsync(Pre(legacyChat, legacyClient))).Success.Should().BeTrue();
+
+        var templateClient = new FakeCompactChatClient();
+        var templateChat = ChatWith(
+            Msg(Sender.User, "old-0"),
+            Msg(Sender.AI, "old-1"),
+            Msg(Sender.User, "old-2"),
+            Msg(Sender.User, "kept"));
+        var templateNode = new AutoCompactNode
+        {
+            MinMessages = 3,
+            MinChars = int.MaxValue,
+            KeepRecentMessages = 1,
+            UseScriban = true
+        };
+        var result = await templateNode.ExecuteAsync(Pre(templateChat, templateClient));
+
+        result.Success.Should().BeTrue();
+        templateClient.Requests.Should().ContainSingle();
+        templateClient.Requests[0].Messages.Single().Item1.Content.Should().Be(
+            legacyClient.Requests[0].Messages.Single().Item1.Content);
+    }
 }
 
 public class RequestCompactNodeTests : CompactionTestBase
@@ -711,5 +801,56 @@ public class ApplyCompactNodeTests : CompactionTestBase
         result.Success.Should().BeTrue();
         context.Env.Transient.Fragments.Select(f => f.Message.Content)
             .Should().Equal("HANDOFF", "latest");
+    }
+
+    [Fact]
+    public async Task UseScriban_WrapsSummaryWithCompactVariablesAndKeepsMetadata()
+    {
+        var chat = ChatWith(Msg(Sender.User, "one"), Msg(Sender.AI, "two"));
+        var anchor = CreateAnchor(chat, 2, "HANDOFF");
+        chat.AddMessage(anchor);
+        chat.AddMessage(Msg(Sender.User, "latest"));
+        var context = Pre(chat);
+        await new AppendChatMessagesNode().ExecuteAsync(context);
+
+        var node = new ApplyCompactNode
+        {
+            UseScriban = true,
+            Template = "SUMMARY[{{ compressed_count }}|{{ source }}|{{ anchor_message_id }}]\n{{ summary }}"
+        };
+        var result = await node.ExecuteAsync(context);
+
+        result.Success.Should().BeTrue();
+        var compact = context.Env.Transient.Fragments.Single(fragment =>
+            fragment.Metadata.ContainsKey(ApplyCompactNode.CompactAppliedKey));
+        compact.Message.Content.Should().Be(
+            $"SUMMARY[2|{CompactSources.PreGenerationAuto}|{anchor.Id}]\nHANDOFF");
+        compact.Metadata[ApplyCompactNode.CompactSourceKey].Should().Be(CompactSources.PreGenerationAuto);
+        compact.Metadata[ApplyCompactNode.CompressedCountKey].Should().Be(2);
+        compact.Metadata[ApplyCompactNode.CompactAnchorMessageIdKey].Should().Be(anchor.Id.ToString());
+    }
+
+    [Fact]
+    public async Task ApplyCompactUseScribanInvalid_FailsAndLeavesFragmentsUnchanged()
+    {
+        var chat = ChatWith(Msg(Sender.User, "one"), Msg(Sender.AI, "two"));
+        var anchor = CreateAnchor(chat, 2, "HANDOFF");
+        chat.AddMessage(anchor);
+        chat.AddMessage(Msg(Sender.User, "latest"));
+        var context = Pre(chat);
+        await new AppendChatMessagesNode().ExecuteAsync(context);
+        var before = context.Env.Transient.Fragments.Select(fragment => fragment.Message.Content).ToList();
+
+        var result = await new ApplyCompactNode
+        {
+            UseScriban = true,
+            Template = "{{ missing_value }}"
+        }.ExecuteAsync(context);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Details.Should().NotBeNullOrWhiteSpace();
+        context.Env.Transient.Fragments.Select(fragment => fragment.Message.Content)
+            .Should().Equal(before);
     }
 }

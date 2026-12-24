@@ -39,6 +39,10 @@
   "prop.decision.input_source.custom_usings": "Extra usings",
   "prop.decision.input_source.custom_usings.hint": "Optional; separate with commas, semicolons or new lines.",
   "prop.decision.input_source.custom_usings.placeholder": "e.g. System.Text.RegularExpressions, Newtonsoft.Json",
+  "prop.decision.input_source.use_scriban": "Use Scriban template",
+  "prop.decision.input_source.use_scriban.hint": "Only for Full conversation: render the shared input with Scriban instead of the built-in role labels. Off by default. Warning: templates are trusted extensions: they can assign members on passed objects, and host-provided functions may perform IO. This switch is not a security boundary.",
+  "prop.decision.input_source.template": "Scriban template",
+  "prop.decision.input_source.template.hint": "Used for Full conversation when the switch is on. Variables: conversation (legacy text), fragments (index, role, content), count. Only parse or render failures stop the node.",
 
   "prop.decision_branch.question": "Question",
   "prop.decision_branch.question.hint": "The choice question shown to the decision model. It may select only one of the branch options below.",

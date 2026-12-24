@@ -142,4 +142,53 @@ public class DynPromptNodeTests : NodeTestBase
         ctx.Env.Transient.Fragments.Should().ContainSingle();
         ctx.Env.Transient.Fragments[0].Message.Content.Should().Be("legacy content");
     }
+
+    [Fact]
+    public async Task Execute_InjectionSlot_CustomTemplateRegeneratesWholeSlotOnEachInsertion()
+    {
+        SetupSets(KvMock, SetWithTerms(SlotTerm("a", "first"), SlotTerm("b", "second")));
+        var ctx = CreateContext();
+        await new DynPromptSlotNode { Template = "[{{ content }}]" }.ExecuteAsync(ctx);
+
+        var result = await new DynPromptNode().ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.Transient.Fragments.Single(f => DynPromptSlot.IsSlot(f))
+            .Message.Content.Should().Be("[first\nsecond]");
+    }
+
+    [Fact]
+    public async Task Execute_InjectionSlot_TemplateCanReadItemsAndCurrentAddition()
+    {
+        SetupSets(KvMock, SetWithTerms(SlotTerm("a", "first"), SlotTerm("b", "second")));
+        var ctx = CreateContext();
+        var slotNode = new DynPromptSlotNode
+        {
+            Template = "{{ count }}:{{ for item in items }}({{ item.name }}={{ item.content }}){{ end }}|+{{ added_name }}={{ added_content }}"
+        };
+        await slotNode.ExecuteAsync(ctx);
+
+        var result = await new DynPromptNode().ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.Transient.Fragments.Single(f => DynPromptSlot.IsSlot(f))
+            .Message.Content.Should().Be("2:(a=first)(b=second)|+b=second");
+    }
+
+    [Fact]
+    public async Task Execute_InjectionSlot_TemplateFailureIsExplicitAndDoesNotMutateSlot()
+    {
+        SetupSets(KvMock, SetWithTerms(SlotTerm("a", "first")));
+        var ctx = CreateContext();
+        await new DynPromptSlotNode { Template = "{{ missing_value }}" }.ExecuteAsync(ctx);
+
+        var result = await new DynPromptNode().ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Details.Should().NotBeNullOrWhiteSpace();
+        var slot = ctx.Env.Transient.Fragments.Single(f => DynPromptSlot.IsSlot(f));
+        slot.Message.Content.Should().BeEmpty();
+        slot.Metadata.Should().NotContainKey(DynPromptSlot.RawContentMetadataKey);
+    }
 }

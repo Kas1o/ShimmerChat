@@ -17,9 +17,15 @@ namespace ShimmerChatBuiltin.ImageGeneration
     /// 模板里的占位符必须全部由参数表声明，参数表里的每个参数也必须在模板中出现；
     /// 任何一边多出来都视为配置错误，由 <see cref="ImageGenerationConfigManager.Validate"/> 拦截。
     /// </para>
+    /// <para>
+    /// 注意：这是仅用于自定义工作流 JSON 的专用占位符引擎，不是通用 Prompt 模板。
+    /// 项目已引入 Scriban 作为通用模板引擎，未来如果需要统一模板语法、复用表达式能力，
+    /// 这里可能需要改成 Scriban；在此之前保持独立的 JSON 转义语义，避免和片段 Prompt 混用。
+    /// </para>
     /// </summary>
     public static class WorkflowTemplateEngine
     {
+        // TODO: 评估迁移到 Scriban：需保留这里的 JSON 字符串内外不同转义规则与参数表校验。
         private const string OpenToken = "{{";
         private const string CloseToken = "}}";
 

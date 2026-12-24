@@ -41,6 +41,22 @@ public class DecisionInputSource
     [NodeProperty("prop.decision.input_source.custom_usings",
         HintKey = "prop.decision.input_source.custom_usings.hint", Order = 104)]
     public string CustomUsings { get; set; } = "";
+
+    /// <summary>
+    /// 仅 FullConversation 生效：是否用 Scriban 模板生成共享输入。默认关闭，
+    /// 旧配置仍使用内置的角色标签拼接。
+    /// </summary>
+    [NodeProperty("prop.decision.input_source.use_scriban",
+        HintKey = "prop.decision.input_source.use_scriban.hint", Order = 105)]
+    public bool UseScriban { get; set; }
+
+    /// <summary>
+    /// FullConversation 的 Scriban 模板。可用变量：conversation（旧的完整文本）、
+    /// fragments（index / role / content）、count。
+    /// </summary>
+    [NodeProperty("prop.decision.input_source.template",
+        HintKey = "prop.decision.input_source.template.hint", MultiLine = true, Order = 106)]
+    public string Template { get; set; } = "{{ conversation }}";
 }
 
 /// <summary>输入来源解析结果；失败带稳定错误码与可读消息，不返回空字符串冒充成功。</summary>

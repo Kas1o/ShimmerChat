@@ -69,7 +69,7 @@ namespace ShimmerChatBuiltin.WebSearch
             return builder.ToString().TrimEnd();
         }
 
-        private static string? Truncate(string? text, int maxChars)
+        internal static string? Truncate(string? text, int maxChars)
         {
             if (string.IsNullOrEmpty(text)) return text;
             if (maxChars <= 0 || text.Length <= maxChars) return text;

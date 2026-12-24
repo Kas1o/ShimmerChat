@@ -255,4 +255,42 @@ public class AdvancedFragmentNodeTests : NodeTestBase
         result.Code.Should().Be(NodeErrorCodes.ParameterError);
         ctx.Env.Transient.Fragments.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task UseScriban_RendersContentOnlyAndKeepsStructuredFieldsLiteral()
+    {
+        var node = new AdvancedFragmentNode
+        {
+            From = PromptBuilder.From.assistant,
+            Content = "answer={{ 20 + 22 }}",
+            Thinking = "reasoning {{ 20 + 22 }}",
+            ToolCallsJson = """[{ "id": "call_1", "name": "echo", "arguments": { "text": "{{ 20 + 22 }}" } }]""",
+            CustomPropertiesJson = """{ "tag": "{{ 20 + 22 }}" }""",
+            UseScriban = true
+        };
+        var ctx = CreateContext();
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        var message = ctx.Env.Transient.Fragments.Single().Message;
+        message.Content.Should().Be("answer=42");
+        message.thinking.Should().Be("reasoning {{ 20 + 22 }}");
+        message.toolCalls!.Single().arguments.Should().Be("""{"text":"{{ 20 + 22 }}"}""");
+        message.CustomProperties!["tag"]!.ToString().Should().Be("{{ 20 + 22 }}");
+    }
+
+    [Fact]
+    public async Task UseScribanInvalid_FailsWithoutAddingFragment()
+    {
+        var node = new AdvancedFragmentNode { Content = "{{ missing_value }}", UseScriban = true };
+        var ctx = CreateContext();
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        ctx.Env.Transient.Fragments.Should().BeEmpty();
+        ImageAttachmentsMock.VerifyNoOtherCalls();
+    }
 }

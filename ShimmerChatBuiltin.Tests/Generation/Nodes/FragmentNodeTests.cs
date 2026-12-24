@@ -39,4 +39,46 @@ public class FragmentNodeTests : NodeTestBase
 
         ctx.Env.Transient.Fragments[0].From.Should().Be(PromptBuilder.From.user);
     }
+
+    [Fact]
+    public async Task Execute_UseScribanOff_KeepsBracesLiteral()
+    {
+        var node = new FragmentNode { Content = "Hello {{ missing_value }}" };
+        var ctx = CreateContext();
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.Transient.Fragments[0].Message.Content.Should().Be("Hello {{ missing_value }}");
+    }
+
+    [Fact]
+    public async Task Execute_UseScribanOn_RendersTemplate()
+    {
+        var node = new FragmentNode
+        {
+            Content = "{{ for index in 1..3 }}{{ index * 2 }}{{ end }}",
+            UseScriban = true
+        };
+        var ctx = CreateContext();
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.Transient.Fragments[0].Message.Content.Should().Be("246");
+    }
+
+    [Fact]
+    public async Task Execute_UseScribanInvalid_FailsWithoutAddingFragment()
+    {
+        var node = new FragmentNode { Content = "{{ missing_value }}", UseScriban = true };
+        var ctx = CreateContext();
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Details.Should().NotBeNullOrWhiteSpace();
+        ctx.Env.Transient.Fragments.Should().BeEmpty();
+    }
 }

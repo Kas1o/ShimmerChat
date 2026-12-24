@@ -5,6 +5,7 @@ using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.Decision;
 
@@ -52,6 +53,20 @@ public sealed class DecisionInputResolver : IDecisionInputResolver
                     return DecisionInputResolution.Failure(
                         NodeErrorCodes.DecisionInputNoMessages,
                         loc["node_err.decision_input_no_messages"]);
+
+                if (source.UseScriban)
+                {
+                    var rendered = RenderFullConversation(fragments, source.Template);
+                    if (!rendered.Success)
+                    {
+                        return DecisionInputResolution.Failure(
+                            NodeErrorCodes.TemplateRenderError,
+                            loc.Format("node_err.template_render_failed", rendered.ErrorText),
+                            rendered.Details);
+                    }
+
+                    return DecisionInputResolution.Ok(rendered.Text ?? string.Empty);
+                }
 
                 return DecisionInputResolution.Ok(FormatConversation(fragments));
             }
@@ -184,6 +199,23 @@ public sealed class DecisionInputResolver : IDecisionInputResolver
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>用 Scriban 渲染 FullConversation 输入；fragments 暴露 role / content 供自定义排版。</summary>
+    internal static ScribanRenderResult RenderFullConversation(
+        IReadOnlyList<ContextSegment> fragments, string template)
+    {
+        var conversation = FormatConversation(fragments);
+        var items = ScribanPromptRenderer.CreateArray(fragments.Select((fragment, index) =>
+            (object?)ScribanPromptRenderer.CreateObject(
+                ("index", index),
+                ("role", RoleName(fragment.From)),
+                ("content", fragment.Message.Content ?? string.Empty))));
+        var model = ScribanPromptRenderer.CreateModel(
+            ("conversation", conversation),
+            ("fragments", items),
+            ("count", items.Count));
+        return ScribanPromptRenderer.Render(template, model);
     }
 
     private static string RoleName(PromptBuilder.From from) => from switch

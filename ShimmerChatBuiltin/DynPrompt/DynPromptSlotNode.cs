@@ -17,6 +17,14 @@ namespace ShimmerChatBuiltin.DynPrompt
         [NodeProperty("prop.dyn_prompt_slot.role", HintKey = "prop.dyn_prompt_slot.role.hint", Order = 0)]
         public PromptBuilder.From From { get; set; } = PromptBuilder.From.system;
 
+        /// <summary>
+        /// 槽位模板。每次有词条插入后按最新累积数据整体重新渲染；
+        /// 可用变量：content、items（name / content）、count、added_name、added_content。
+        /// </summary>
+        [NodeProperty("prop.dyn_prompt_slot.template", HintKey = "prop.dyn_prompt_slot.template.hint",
+            MultiLine = true, Order = 1)]
+        public string Template { get; set; } = DynPromptSlot.DefaultTemplate;
+
         public Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
         {
             // tool_result 必须带 tool_call_id，而注入槽没有可回答的调用；与其让端点拒收请求，不如就地报错。
@@ -29,16 +37,15 @@ namespace ShimmerChatBuiltin.DynPrompt
                              "an injection slot has no tool_call id to answer."));
             }
 
-            context.Env.Transient.Fragments.Add(new ContextSegment
+            var segment = new ContextSegment
             {
                 SourceType = typeof(DynPromptSlotNode),
                 Message = new ChatMessage { Content = string.Empty },
                 From = From,
-                Metadata = new Dictionary<string, object>
-                {
-                    [DynPromptSlot.MetadataKey] = true
-                }
-            });
+                Metadata = new Dictionary<string, object>()
+            };
+            DynPromptSlot.Initialize(segment, Template);
+            context.Env.Transient.Fragments.Add(segment);
 
             return Task.FromResult(NodeResult.SuccessResult());
         }

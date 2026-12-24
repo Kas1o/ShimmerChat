@@ -14,6 +14,30 @@
         </div>
     </div>
 
+    @if (Source.Mode == DecisionInputSourceMode.FullConversation)
+    {
+        <div class="ge-field">
+            <label class="ge-label" title="@Loc["prop.decision.input_source.use_scriban.hint"]">
+                @Loc["prop.decision.input_source.use_scriban"]
+            </label>
+            <div class="ge-value">
+                <label class="decision-switch">
+                    <input type="checkbox" class="ge-check"
+                           checked="@Source.UseScriban"
+                           @onchange="OnUseScribanChanged" />
+                    <span>@Loc["prop.decision.input_source.use_scriban"]</span>
+                </label>
+                <div class="decision-hint">@Loc["prop.decision.input_source.use_scriban.hint"]</div>
+                @if (Source.UseScriban)
+                {
+                    <textarea class="ge-textarea decision-code" rows="6"
+                              @bind="Source.Template" @bind:event="oninput"></textarea>
+                    <div class="decision-hint">@Loc["prop.decision.input_source.template.hint"]</div>
+                }
+            </div>
+        </div>
+    }
+
     @if (Source.Mode == DecisionInputSourceMode.UserInput)
     {
         <div class="ge-field">
@@ -71,5 +95,10 @@
     private void OnLastMessageOnlyChanged(ChangeEventArgs e)
     {
         Source.UserInputLastMessageOnly = e.Value is true;
+    }
+
+    private void OnUseScribanChanged(ChangeEventArgs e)
+    {
+        Source.UseScriban = e.Value is true;
     }
 }

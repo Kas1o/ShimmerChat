@@ -150,7 +150,17 @@ namespace ShimmerChatBuiltin.DynPrompt
 
                     case DynPromptTermInjectionMode.InjectionSlot:
                         // 槽位已在上面校验为唯一；角色沿用槽位节点，不在这里改 From。
-                        DynPromptSlot.AppendContent(slot!, term.Content);
+                        // 当前每插入一条词条就整体重渲染一次，模板始终从累积原始数据重新生成。
+                        // TODO: 如果后续出现多节点或大批量写入槽位的场景，考虑改为先收集全部待插入词条，
+                        // 再由专门的槽位渲染节点一次性生成并提交，避免重复渲染和分步写入。
+                        var renderedSlot = DynPromptSlot.AppendContent(slot!, term.Name, term.Content);
+                        if (!renderedSlot.Success)
+                        {
+                            return Task.FromResult(NodeResult.Failure(
+                                NodeErrorCodes.TemplateRenderError,
+                                loc.Format("node_err.template_render_failed", renderedSlot.ErrorText),
+                                renderedSlot.Details));
+                        }
                         break;
                 }
             }

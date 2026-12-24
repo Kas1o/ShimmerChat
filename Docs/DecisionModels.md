@@ -99,6 +99,8 @@ API 的 `api_configs` 完全分离。
 | `UserInputLastMessageOnly` | 仅 `UserInput` 模式有效，默认 `true` |
 | `CustomCode` | 仅自定义代码模式有效；最终表达式必须返回非空 `string` |
 | `CustomUsings` | 额外 using；逗号、分号或换行分隔 |
+| `UseScriban` | 仅 `FullConversation` 有效；默认 `false`，旧配置仍用内置角色标签拼接 |
+| `Template` | `FullConversation` 启用 Scriban 后使用的模板，默认 `{{ conversation }}` |
 
 所有模式读取的是**本轮 `Transient.Fragments`**（当前已构建的上下文），不是原始
 `Chat.Messages` 树；节点在树中的顺序决定它能看到什么。
@@ -108,6 +110,14 @@ API 的 `api_configs` 完全分离。
 按顺序输出全部片段，每个片段前加 `[user]` / `[assistant]` / `[system]` /
 `[tool_result]` 角色标签，片段之间空一行。没有任何片段时失败
 `DECISION_INPUT_NO_MESSAGES`。
+
+打开 `UseScriban` 后，同一批片段改用 `Template` 渲染；可用变量：
+
+- `conversation`：上面的旧格式完整文本；
+- `fragments`：数组，元素字段 `index`（从 0 开始）、`role`（`user` / `assistant` / `system` / `tool_result`）、`content`；
+- `count`：片段数量。
+
+没有片段时仍直接失败，不渲染模板。模板解析或渲染失败返回 `TEMPLATE_RENDER_ERROR`，不会调用决策模型。`UserInput` 与 `CustomCode` 不使用 Scriban 模板。模板属于可信扩展：可修改传入对象成员，宿主可用函数也可执行 IO；Node 编辑器与 [Prompt 模板（Scriban）](PromptTemplates.md) 中的警告不是运行时拦截。
 
 ### 3.2 `UserInput`
 

@@ -116,5 +116,8 @@ namespace ShimmerChatLib.Generation
 
         /// <summary>决策模型以正常协议答案拒绝了该问题。</summary>
         public const string DecisionRefused = "DECISION_REFUSED";
+
+        /// <summary>节点的 Scriban 模板无法解析或渲染。</summary>
+        public const string TemplateRenderError = "TEMPLATE_RENDER_ERROR";
     }
 }

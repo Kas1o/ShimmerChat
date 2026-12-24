@@ -5,6 +5,7 @@ using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
 {
@@ -28,6 +29,13 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
         DescriptionKey = "node.auto_chat_name.desc")]
     public partial class AutoChatNameNode : IPostGenerationNode
     {
+        internal const string DefaultSystemPrompt =
+            "You are a concise title generator. Generate ONLY the title, no extra text.";
+
+        internal const string DefaultScribanUserTemplate =
+            "Based on the following conversation, generate a short and descriptive title (maximum 10 words). " +
+            "Output ONLY the title, nothing else. USE THE SAME LANGUAGE.\n\nConversation:\n{{ conversation }}\n\nTitle:";
+
         [Newtonsoft.Json.JsonIgnore]
 
         [NodeProperty("prop.auto_chat_name.strategy", Order = 10,
@@ -48,6 +56,24 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
             HintKey = "prop.auto_chat_name.prompt_template.hint", MultiLine = true)]
         public string PromptTemplate { get; set; } =
             "Based on the following conversation, generate a short and descriptive title (maximum 10 words). Output ONLY the title, nothing else. USE THE SAME LANGUAGE.\n\nConversation:\n{conversation}\n\nTitle:";
+
+        /// <summary>是否用 Scriban 模板生成系统与用户 Prompt；关闭时保留旧的提示词与角色拼接。</summary>
+        [NodeProperty("prop.auto_chat_name.use_scriban", Order = 31,
+            HintKey = "prop.auto_chat_name.use_scriban.hint")]
+        public bool UseScriban { get; set; }
+
+        /// <summary>Scriban 系统提示词模板；与 Template 使用同一组变量。</summary>
+        [NodeProperty("prop.auto_chat_name.system_template", Order = 32,
+            HintKey = "prop.auto_chat_name.system_template.hint", MultiLine = true)]
+        public string SystemTemplate { get; set; } = DefaultSystemPrompt;
+
+        /// <summary>
+        /// Scriban 用户提示词模板。可用变量：conversation、current_title、
+        /// messages（role / content，内容已按旧规则截断）、message_count。
+        /// </summary>
+        [NodeProperty("prop.auto_chat_name.template", Order = 33,
+            HintKey = "prop.auto_chat_name.template.hint", MultiLine = true)]
+        public string Template { get; set; } = DefaultScribanUserTemplate;
 
         // 默认日期名称模式：yyyy-M-d-HH-mm-ss 或类似格式
         // 例如 2026-7-22-23-59-07（中文区域）或 7-22-2026-11-59-07-PM（英文区域）
@@ -79,7 +105,8 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
                 return PostNodeResult.SuccessResult();
 
             // 3. 构建对话文本：从 PreFragments 提取 user/assistant 消息 + 最新 ResponseText
-            var conversationText = BuildConversationText(context, chat.Name);
+            var conversation = BuildConversationData(context, chat.Name);
+            var conversationText = conversation.LegacyText;
 
             if (string.IsNullOrWhiteSpace(conversationText))
                 return PostNodeResult.SuccessResult();
@@ -90,12 +117,35 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
                 return Fail(NodeErrorCodes.ApiUnavailable, loc["node_err.api_no_settings"]);
 
             // 5. 填充 Prompt 模板并调用 LLM
-            var promptText = PromptTemplate.Replace("{conversation}", conversationText);
+            string systemPrompt;
+            string promptText;
+            if (UseScriban)
+            {
+                var rendered = RenderPrompts(
+                    chat.Name, conversation.LegacyText, conversation.Turns,
+                    SystemTemplate, Template);
+                if (!rendered.Success)
+                {
+                    return Fail(
+                        NodeErrorCodes.TemplateRenderError,
+                        loc.Format("node_err.template_render_failed", rendered.ErrorText),
+                        rendered.Details);
+                }
+
+                systemPrompt = rendered.SystemPrompt ?? string.Empty;
+                promptText = rendered.UserPrompt ?? string.Empty;
+            }
+            else
+            {
+                systemPrompt = DefaultSystemPrompt;
+                promptText = PromptTemplate.Replace("{conversation}", conversationText);
+            }
 
             string? generatedName;
             try
             {
-                generatedName = await GenerateNameAsync(apiSetting.ChatClient, promptText, context.CancellationToken);
+                generatedName = await GenerateNameAsync(
+                    apiSetting.ChatClient, systemPrompt, promptText, context.CancellationToken);
             }
             catch (Exception ex)
             {
@@ -138,11 +188,14 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
         /// <summary>
         /// 从 PreFragments 和 ResponseText 构建对话文本
         /// </summary>
-        private string BuildConversationText(PostNodeExecutionContext context, string currentName)
+        private sealed record ConversationData(string LegacyText, IReadOnlyList<(string Role, string Content)> Turns);
+
+        private ConversationData BuildConversationData(PostNodeExecutionContext context, string currentName)
         {
             var lines = new List<string>();
             lines.Add($"[Current Title: {currentName}]");
             lines.Add("");
+            var turns = new List<(string Role, string Content)>();
 
             // 从 PreFragments 中提取 user 和 assistant 消息（最近 LatestN 条）
             var relevantFragments = context.Env.PreFragments
@@ -159,6 +212,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
                 var role = frag.From == PromptBuilder.From.user ? "User" : "Assistant";
                 var content = TruncateContent(frag.Message.Content ?? "", 500);
                 lines.Add($"{role}: {content}");
+                turns.Add((role, content));
             }
 
             // 添加最新的 ResponseText
@@ -166,9 +220,48 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
             {
                 var truncatedResponse = TruncateContent(context.Env.ResponseText, 1000);
                 lines.Add($"Assistant: {truncatedResponse}");
+                turns.Add(("Assistant", truncatedResponse));
             }
 
-            return string.Join("\n", lines);
+            return new ConversationData(string.Join("\n", lines), turns);
+        }
+
+        internal sealed record RenderedPrompts(
+            bool Success,
+            string? SystemPrompt,
+            string? UserPrompt,
+            string? Error,
+            string? Details)
+        {
+            public string ErrorText => Error ?? "Unknown template error";
+        }
+
+        internal static RenderedPrompts RenderPrompts(
+            string currentTitle,
+            string conversation,
+            IReadOnlyList<(string Role, string Content)> turns,
+            string systemTemplate,
+            string userTemplate)
+        {
+            var messages = ScribanPromptRenderer.CreateArray(turns.Select(turn =>
+                (object?)ScribanPromptRenderer.CreateObject(
+                    ("role", turn.Role),
+                    ("content", turn.Content))));
+            var model = ScribanPromptRenderer.CreateModel(
+                ("conversation", conversation),
+                ("current_title", currentTitle),
+                ("messages", messages),
+                ("message_count", messages.Count));
+
+            var system = ScribanPromptRenderer.Render(systemTemplate, model);
+            if (!system.Success)
+                return new RenderedPrompts(false, null, null, system.Error, system.Details);
+
+            var user = ScribanPromptRenderer.Render(userTemplate, model);
+            if (!user.Success)
+                return new RenderedPrompts(false, null, null, user.Error, user.Details);
+
+            return new RenderedPrompts(true, system.Text ?? string.Empty, user.Text ?? string.Empty, null, null);
         }
 
         private static string TruncateContent(string content, int maxLength)
@@ -203,11 +296,11 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
         /// 调用 LLM 生成名称
         /// </summary>
         private static async Task<string?> GenerateNameAsync(
-            IChatCompletionClient client, string promptText, CancellationToken ct)
+            IChatCompletionClient client, string systemPrompt, string promptText, CancellationToken ct)
         {
             var pb = new PromptBuilder
             {
-                System = "You are a concise title generator. Generate ONLY the title, no extra text.",
+                System = systemPrompt,
                 Messages = new (ChatMessage, PromptBuilder.From)[]
                 {
                     (new ChatMessage { Content = promptText }, PromptBuilder.From.user)
@@ -237,8 +330,12 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
 
         private PostNodeResult Fail(string code, string message)
         {
-            var r = PostNodeResult.Failure(code, message);
-            return r;
+            return PostNodeResult.Failure(code, message);
+        }
+
+        private PostNodeResult Fail(string code, string message, string? details)
+        {
+            return PostNodeResult.Failure(code, message, details);
         }
     }
 }

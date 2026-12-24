@@ -2,6 +2,7 @@ using SharperLLM.API;
 using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.Memory
 {
@@ -12,6 +13,8 @@ namespace ShimmerChatBuiltin.Memory
     [NodeInfo("node.memory_retrieve", Icon = "🔍", Color = "var(--node-memory)", CategoryKeys = ["category.content", "category.memory_node"])]
     public class MemoryRetrieveNode : IPreGenerationNode
     {
+        internal const string DefaultScribanTemplate =
+            "System Auto Recall Memories:\n{\n{{ memory_text }}\n}";
 
         /// <summary>指定使用的嵌入配置；留空表示使用当前激活配置。</summary>
         [NodeProperty("prop.memory_retrieve.profile", HintKey = "prop.memory_retrieve.profile.hint", Order = -1,
@@ -33,6 +36,17 @@ namespace ShimmerChatBuiltin.Memory
         /// <summary>每条查询召回条数</summary>
         [NodeProperty("prop.memory_retrieve.top_k", HintKey = "prop.memory_retrieve.top_k.hint")]
         public int TopK { get; set; } = 3;
+
+        /// <summary>是否用 Scriban 模板生成召回块；关闭时保留旧的固定包装。</summary>
+        [NodeProperty("prop.memory_retrieve.use_scriban", HintKey = "prop.memory_retrieve.use_scriban.hint")]
+        public bool UseScriban { get; set; }
+
+        /// <summary>
+        /// Scriban 模板。可用变量：memories（去重后的 id / content / score / tags / updated_at）、
+        /// memory_text、memory_count（原始命中数）、profile。
+        /// </summary>
+        [NodeProperty("prop.memory_retrieve.template", HintKey = "prop.memory_retrieve.template.hint", MultiLine = true)]
+        public string Template { get; set; } = DefaultScribanTemplate;
 
         public async Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
         {
@@ -91,11 +105,30 @@ namespace ShimmerChatBuiltin.Memory
                 if (hits.Count == 0)
                     return NodeResult.SuccessResult();
 
-                var memoryText = string.Join("\n---\n", hits.Select(x => x.Content).Distinct());
+                string memoryContent;
+                if (UseScriban)
+                {
+                    var renderedMemory = RenderMemories(hits, config.DisplayName, Template);
+                    if (!renderedMemory.Success)
+                    {
+                        return NodeResult.Failure(
+                            NodeErrorCodes.TemplateRenderError,
+                            loc.Format("node_err.template_render_failed", renderedMemory.ErrorText),
+                            renderedMemory.Details);
+                    }
+
+                    memoryContent = renderedMemory.Text ?? string.Empty;
+                }
+                else
+                {
+                    var memoryText = string.Join("\n---\n", hits.Select(x => x.Content).Distinct());
+                    memoryContent = $"System Auto Recall Memories:\n{{\n{memoryText}\n}}";
+                }
+
                 var segment = new ContextSegment
                 {
                     SourceType = typeof(MemoryRetrieveNode),
-                    Message = new ChatMessage { Content = $"System Auto Recall Memories:\n{{\n{memoryText}\n}}" },
+                    Message = new ChatMessage { Content = memoryContent },
                     From = PromptBuilder.From.system,
                     Metadata = new Dictionary<string, object>
                     {
@@ -132,6 +165,32 @@ namespace ShimmerChatBuiltin.Memory
                     loc["node_err.memory_retrieve_failed"],
                     details: ex.ToString());
             }
+        }
+
+        /// <summary>用去重后的命中构造模板模型；保留原始 memory_count 供说明与兼容。</summary>
+        internal static ScribanRenderResult RenderMemories(
+            IReadOnlyList<MemoryHit> hits,
+            string profileName,
+            string template)
+        {
+            var distinctHits = hits
+                .GroupBy(hit => hit.Content, StringComparer.Ordinal)
+                .Select(group => group.First())
+                .ToList();
+            var memoryText = string.Join("\n---\n", distinctHits.Select(hit => hit.Content));
+            var memories = ScribanPromptRenderer.CreateArray(distinctHits.Select(hit =>
+                (object?)ScribanPromptRenderer.CreateObject(
+                    ("id", hit.Id),
+                    ("content", hit.Content),
+                    ("score", hit.Score),
+                    ("tags", hit.Tags),
+                    ("updated_at", hit.UpdatedAt.ToString("O")))));
+            var model = ScribanPromptRenderer.CreateModel(
+                ("memories", memories),
+                ("memory_text", memoryText),
+                ("memory_count", hits.Count),
+                ("profile", profileName));
+            return ScribanPromptRenderer.Render(template, model);
         }
     }
 }

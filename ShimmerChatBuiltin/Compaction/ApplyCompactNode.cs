@@ -1,6 +1,7 @@
 using SharperLLM.Util;
 using ShimmerChatLib.Compaction;
 using ShimmerChatLib.Generation;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.Compaction
 {
@@ -18,6 +19,7 @@ namespace ShimmerChatBuiltin.Compaction
         DescriptionKey = "node.apply_compact.desc")]
     public class ApplyCompactNode : IPreGenerationNode
     {
+        internal const string DefaultScribanTemplate = "{{ summary }}";
         public const string CompactAppliedKey = "compact_applied";
         public const string CompactSourceKey = "compact_source";
         public const string CompactHashKey = "compact_hash";
@@ -31,6 +33,19 @@ namespace ShimmerChatBuiltin.Compaction
         [NodeProperty("prop.apply_compact.verify_hash",
             HintKey = "prop.apply_compact.verify_hash.hint", Order = 11)]
         public bool VerifyHash { get; set; } = true;
+
+        /// <summary>是否用 Scriban 模板包装注入的摘要；关闭时原样注入摘要文本。</summary>
+        [NodeProperty("prop.apply_compact.use_scriban",
+            HintKey = "prop.apply_compact.use_scriban.hint", Order = 12)]
+        public bool UseScriban { get; set; }
+
+        /// <summary>
+        /// Scriban 模板。可用变量：summary、source、hash、compressed_count、
+        /// compressed_through_message_id、created_at_utc、anchor_message_id。
+        /// </summary>
+        [NodeProperty("prop.apply_compact.template",
+            HintKey = "prop.apply_compact.template.hint", Order = 13, MultiLine = true)]
+        public string Template { get; set; } = DefaultScribanTemplate;
 
         public Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
         {
@@ -90,6 +105,21 @@ namespace ShimmerChatBuiltin.Compaction
                     "ApplyCompactNode must run after AppendChatMessagesNode for a chat that has a compact anchor."));
             }
 
+            var injectedContent = anchor.Data.Text;
+            if (UseScriban)
+            {
+                var rendered = RenderSummary(anchor.Data, anchor.Message.Id, Template);
+                if (!rendered.Success)
+                {
+                    return Task.FromResult(NodeResult.Failure(
+                        NodeErrorCodes.TemplateRenderError,
+                        loc.Format("node_err.template_render_failed", rendered.ErrorText),
+                        rendered.Details));
+                }
+
+                injectedContent = rendered.Text ?? string.Empty;
+            }
+
             var rebuilt = new List<ContextSegment>(fragments.Count + 1);
             for (int i = 0; i < fragments.Count; i++)
             {
@@ -97,7 +127,7 @@ namespace ShimmerChatBuiltin.Compaction
                 {
                     rebuilt.Add(new ContextSegment
                     {
-                        Message = new ChatMessage { Content = anchor.Data.Text },
+                        Message = new ChatMessage { Content = injectedContent },
                         From = CompactRole,
                         SourceType = typeof(ApplyCompactNode),
                         Metadata = new Dictionary<string, object>
@@ -126,6 +156,19 @@ namespace ShimmerChatBuiltin.Compaction
                 $"replaced {compressedIds.Count} message(s) with {anchor.Data.Text.Length} char(s).");
 
             return Task.FromResult(NodeResult.SuccessResult());
+        }
+
+        internal static ScribanRenderResult RenderSummary(CompactData data, Guid anchorMessageId, string template)
+        {
+            var model = ScribanPromptRenderer.CreateModel(
+                ("summary", data.Text),
+                ("source", data.Source ?? string.Empty),
+                ("hash", data.Hash ?? string.Empty),
+                ("compressed_count", data.CompressedCount),
+                ("compressed_through_message_id", data.CompressedThroughMessageId),
+                ("created_at_utc", data.CreatedAtUtc.ToString("O")),
+                ("anchor_message_id", anchorMessageId.ToString()));
+            return ScribanPromptRenderer.Render(template, model);
         }
 
         private static bool IsCompressedFragment(ContextSegment segment, HashSet<Guid> compressedIds)

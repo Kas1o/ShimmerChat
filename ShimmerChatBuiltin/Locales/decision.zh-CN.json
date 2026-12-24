@@ -39,6 +39,10 @@
   "prop.decision.input_source.custom_usings": "额外 using",
   "prop.decision.input_source.custom_usings.hint": "可选，用逗号、分号或换行分隔。",
   "prop.decision.input_source.custom_usings.placeholder": "例如：System.Text.RegularExpressions, Newtonsoft.Json",
+  "prop.decision.input_source.use_scriban": "使用 Scriban 模板",
+  "prop.decision.input_source.use_scriban.hint": "仅「完整对话」模式生效：用 Scriban 渲染共享输入，替代内置的角色标签拼接。默认关闭。警告：模板是可信扩展，可对传入对象的成员赋值，宿主开放的函数也可执行 IO；此开关不是隔离边界。",
+  "prop.decision.input_source.template": "Scriban 模板",
+  "prop.decision.input_source.template.hint": "「完整对话」模式启用开关后生效。可用变量：conversation（旧格式文本）、fragments（index、role、content）、count。只有解析或渲染失败才会中止节点。",
 
   "prop.decision_branch.question": "问题",
   "prop.decision_branch.question.hint": "向决策模型描述的 choice 问题。模型只能从下面的分支选项里选择一个。",

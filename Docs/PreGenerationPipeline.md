@@ -131,8 +131,8 @@ public class PreGenerationPreset
 | 节点 | 职责 |
 |------|------|
 | `SequenceNode` | 顺序执行子节点，支持 Repeat |
-| `FragmentNode` | 注入自定义片段 (role + content) |
-| `AdvancedFragmentNode` | 注入带图像、tool_calls、tool_call_id、thinking 与自定义参数的复杂角色片段 |
+| `FragmentNode` | 注入自定义片段 (role + content)；可选 Scriban 渲染 `Content` |
+| `AdvancedFragmentNode` | 注入带图像、tool_calls、tool_call_id、thinking 与自定义参数的复杂角色片段；可选 Scriban 只渲染 `Content` |
 | `SpecialRoleImageCarrierNode` | 把特殊角色的图像搬到相邻伪 user 消息，并与原消息成组 |
 | `CallNode` | 通过 PresetId 引用预设 |
 | `AppendChatMessagesNode` | 加载聊天历史并注入 Fragments；图像附件解析点，可选预算处理 |
@@ -144,9 +144,11 @@ public class PreGenerationPreset
 | `FallbackExecuteNode` | 按顺序执行回退列表，返回第一个成功结果 |
 | `SubAgentNode` | 嵌套子代理调用 |
 | `DynPromptNode` | 动态模板提示 |
-| `DynPromptSlotNode` | 预留 DynPrompt 注入槽（空消息 + 元数据标记） |
-| `AutoCompactNode` | 按阈值用当前环境 API 自动生成 compact 摘要，并插入持久化锚点消息（见 [Compact 系统](使用方法/CompactSystem.md)） |
-| `ApplyCompactNode` | 在 `AppendChatMessagesNode` 之后用最新 compact 锚点替换被压缩前缀 |
+| `DynPromptSlotNode` | DynPrompt 注入槽（元数据标记 + 槽位模板，插入时整体重渲染） |
+| `AutoCompactNode` | 按阈值用当前环境 API 自动生成 compact 摘要，并插入持久化锚点消息；可选 Scriban Prompt 模板（见 [Compact 系统](使用方法/CompactSystem.md)） |
+| `ApplyCompactNode` | 在 `AppendChatMessagesNode` 之后用最新 compact 锚点替换被压缩前缀；可选 Scriban 摘要包装模板 |
+
+`FragmentNode`、`AdvancedFragmentNode`、`MergeFragmentsNode`、`MemoryRetrieveNode`、`WebSearchAutoNode`、`VariableInjectNode`、`AutoCompactNode`、`ApplyCompactNode`、`AutoChatNameNode` 以及 Decision 的 `FullConversation` 输入支持可选 Scriban 模板。`UseScriban` 均默认关闭；DynPrompt 注入槽的 `Template` 默认 `{{ content }}`，保持旧输出。各字段、可用变量、失败语义与“模板是可信扩展、IO/对外赋值仅提示不拦截”的警告见 [Prompt 模板（Scriban）](PromptTemplates.md)。
 
 ### 复杂角色片段 `AdvancedFragmentNode`
 
@@ -156,6 +158,7 @@ public class PreGenerationPreset
 |------|------|
 | `From` | 片段角色，包含 `tool_result` |
 | `Content` | 文本内容，可为空（构造纯图像消息） |
+| `UseScriban` | 可选：把 `Content` 作为 Scriban 模板渲染，默认关闭；`Thinking`、各 JSON 字段与 `ToolCallId` 不参与渲染 |
 | `ImagesJson` | 图像数组；编辑器可直接上传，JSON 元素支持 base64、data URL，或 `{ "mimeType": "image/png", "base64": "..." }` / `{ "mimeType": "image/png", "fileName": "..." }` |
 | `ToolCallId` | `tool_result` 必填，写入 `ChatMessage.id` |
 | `ToolCallsJson` | assistant 的 `tool_calls` 数组；`arguments` 为对象时自动序列化成字符串 |
@@ -171,6 +174,7 @@ OpenAI 客户端对 `tool_result` 消息的图像与其他角色使用同一套�
 ### Compact 系统
 
 `AutoCompactNode`、`ApplyCompactNode` 与后生成树的 `RequestCompactNode` 组成 compact 系统。
+前两个节点可选使用 Scriban 生成摘要 Prompt / 包装注入摘要；`RequestCompactNode` 不提供模板，仍追加可编辑的字面提示消息。
 前生成自动 compact 必须放在 `APISelectNode` 之后、`AppendChatMessagesNode` 之前；它会把摘要锚点消息及其
 持久化 `Metadata` 写入对话与消息存储，是 Pre 管线中显式允许写消息的例外。
 `ApplyCompactNode` 必须放在 `AppendChatMessagesNode` 之后。使用方式与最小搭建见
@@ -213,17 +217,23 @@ OpenAI Chat Completions 规范中只有 `user` 消息允许 `image_url`；`syste
 
 ### DynPrompt 注入槽 `DynPromptSlotNode`
 
-`DynPromptSlotNode` 在 Fragments 中插入一条**空内容消息**，并写入元数据标记
-`Metadata["dynprompt_slot"] = true`；消息角色由节点的 `From` 属性选择（`tool_result` 会被显式拒绝，
-因为没有可回答的工具调用 id）。节点只负责标出位置，不提供文本。
+`DynPromptSlotNode` 在 Fragments 中插入一条带元数据标记 `Metadata["dynprompt_slot"] = true` 的片段；
+消息角色由节点的 `From` 属性选择（`tool_result` 会被显式拒绝，因为没有可回答的工具调用 id）。
+节点不直接生成固定文本，而是保存一个槽位模板（`Template`，默认 `{{ content }}`）。
 
 - 必须排在 `DynPromptNode` 之前：`DynPromptTermInjectionMode.InjectionSlot` 的词条匹配后，
-  会寻找带标记的片段并把内容追加进去（多个词条按匹配顺序以换行连接），角色沿用注入槽节点。
+  会寻找带标记的片段，把词条追加到累积原始数据后**按槽位模板整体重新渲染**，角色沿用注入槽节点。
+  多个词条按匹配顺序逐条插入，每次插入都会重渲染整个槽位；默认模板下正文仍以换行连接。
+- 槽位模板可用 `content`（换行连接的累计原始正文）、`items`（`name` / `content` 数组）、`count`、
+  `added_name`、`added_content`；模板与原始累积数据保存在片段 Metadata 中。渲染失败返回
+  `TEMPLATE_RENDER_ERROR`，该次插入不改动槽位正文或累积数据。
 - 整棵前生成树只能有一个注入槽：找不到返回 `INJECTION_SLOT_MISSING`，找到多个返回
   `INJECTION_SLOT_AMBIGUOUS`；校验发生在写入任何词条之前，不会静默选择其中一个位置。
 - `BeforeSystem` / `AfterSystem` 依赖“第一个 system 片段”或固定插入位置，位置不够灵活，
   仅为兼容旧配置保留，不推荐使用；配置面板会提示新词条默认使用注入槽。
-- 若没有任何注入槽词条匹配，注入槽仍是一条空内容消息；只在确实配置了注入槽词条时使用该节点。
+- 若没有任何注入槽词条匹配，注入槽仍是一条空内容消息，不提前渲染模板；只在确实配置了注入槽词条时使用该节点。
+- 当前实现按插入即时重渲染；源码中已留 TODO：若未来多节点或大批量写入成为常态，可改为先收集全部词条，
+  再由专门的槽位渲染节点一次性生成并提交。
 
 
 ### 子智能体工具 `subagent_call` 的会话

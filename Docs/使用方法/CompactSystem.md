@@ -46,7 +46,13 @@ Compact 系统把很长的聊天历史压缩成一段摘要，后续生成只发
 | 最少字符数 | 待压缩区域达到多少字符时触发；和消息数满足任意一个即可 |
 | 保留最近消息数 | 最新几条消息不进入压缩 |
 | 校验已有哈希 | 在已有摘要上再次压缩前，先校验旧摘要是否仍然有效 |
-| 提示词模板 | 生成摘要用的提示词，必须保留 `{conversation}` |
+| 旧提示词模板 | 关闭 Scriban 时使用；必须保留 `{conversation}` |
+| 使用 Scriban 模板 | 默认关闭；打开后改用下方的模板字段，不再检查 `{conversation}` |
+| Scriban 提示词模板 | 打开 Scriban 后生成摘要用的模板，默认沿用旧摘要指令并通过 `{{ conversation }}` 插入完整文本；也可使用 `transcript`、`messages`、`previous_summary`、`message_count`、`candidate_count` 等变量自行排版 |
+
+`AutoCompactNode` 的 Scriban 模板在调用模型之前渲染。语法错误、未知变量等渲染失败返回 `TEMPLATE_RENDER_ERROR`，不会调用 API 或写入新锚点；旧 `PromptTemplate` 原样保留用于关闭开关时的兼容路径，不会自动转成 Scriban。完整变量与可信模板警告见 [Prompt 模板（Scriban）](../PromptTemplates.md)。
+
+后生成的 `请求 compact` 不提供模板，仍是可编辑的字面提示消息。
 
 ---
 
@@ -196,6 +202,8 @@ Compact 只处理当前活动分支上的对话消息（`Chat.Messages`），不
 |------|------|------|
 | compact 角色 | `system` | 摘要注入上下文时使用的角色；不支持 `tool_result` |
 | 校验哈希 | 开启 | 哈希不一致时让生成失败，错误码 `COMPACT_HASH_MISMATCH` |
+| 使用 Scriban 模板 | 关闭 | 打开后先把摘要按模板渲染，再作为 compact 片段注入；默认模板 `{{ summary }}` 与原行为等价 |
+| Scriban 摘要模板 | `{{ summary }}` | 可额外使用 `source`、`hash`、`compressed_count`、`compressed_through_message_id`、`created_at_utc`、`anchor_message_id`；模板只改注入正文，角色/Metadata/哈希校验不变 |
 
 其它规则：
 
@@ -203,6 +211,7 @@ Compact 只处理当前活动分支上的对话消息（`Chat.Messages`），不
 - 锚点之后的消息、系统提示、记忆、联网搜索等非聊天片段不会被删除。
 - 压缩前缀里 assistant 悬空工具调用生成的占位片段，也会随来源消息一起被移除。
 - 如果关闭“校验哈希”，摘要会直接按 Metadata 使用；适合明确知道历史被手动改过、但接受旧摘要的场景。
+- 打开 Scriban 后若模板渲染失败，节点返回 `TEMPLATE_RENDER_ERROR` 且不改动任何已有片段；没有摘要锚点时仍为空操作，不渲染模板。
 - Metadata 损坏（例如 `text` 或 `hash` 为空、JSON 非法）会直接报错，不会悄悄退回成普通历史。
 
 ---

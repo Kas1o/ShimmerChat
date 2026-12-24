@@ -141,4 +141,58 @@ public class DecisionInputResolverTests
         result.Success.Should().BeTrue();
         result.Input.Should().Be("[user]\nabc");
     }
+
+    [Fact]
+    public async Task FullConversation_UseScriban_RendersCustomLayoutFromStructuredFragments()
+    {
+        var context = DecisionTestHarness.CreateContext(
+            (PromptBuilder.From.system, "sys"),
+            (PromptBuilder.From.user, "hello"));
+        var source = new DecisionInputSource
+        {
+            Mode = DecisionInputSourceMode.FullConversation,
+            UseScriban = true,
+            Template = "{{ count }}|{{ for fragment in fragments }}{{ fragment.index }}:{{ fragment.role }}={{ fragment.content }};{{ end }}"
+        };
+
+        var result = await Resolver.ResolveAsync(source, context);
+
+        result.Success.Should().BeTrue();
+        result.Input.Should().Be("2|0:system=sys;1:user=hello;");
+    }
+
+    [Fact]
+    public async Task FullConversation_UseScribanInvalid_IsExplicitTemplateFailure()
+    {
+        var context = DecisionTestHarness.CreateContext((PromptBuilder.From.user, "hello"));
+        var source = new DecisionInputSource
+        {
+            Mode = DecisionInputSourceMode.FullConversation,
+            UseScriban = true,
+            Template = "{{ missing_value }}"
+        };
+
+        var result = await Resolver.ResolveAsync(source, context);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Details.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task FullConversation_UseScribanOff_IgnoresScribanTemplate()
+    {
+        var context = DecisionTestHarness.CreateContext((PromptBuilder.From.user, "hello"));
+        var source = new DecisionInputSource
+        {
+            Mode = DecisionInputSourceMode.FullConversation,
+            UseScriban = false,
+            Template = "{{ missing_value }}"
+        };
+
+        var result = await Resolver.ResolveAsync(source, context);
+
+        result.Success.Should().BeTrue();
+        result.Input.Should().Be("[user]\nhello");
+    }
 }

@@ -4,6 +4,8 @@ using SharperLLM.API;
 using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
+using ShimmerChatBuiltin.Templating;
+using Scriban.Runtime;
 
 namespace ShimmerChatBuiltin.Fragments
 {
@@ -29,17 +31,21 @@ namespace ShimmerChatBuiltin.Fragments
         [NodeProperty("prop.advanced_fragment.content", HintKey = "prop.advanced_fragment.content.hint", MultiLine = true, Order = 1)]
         public string Content { get; set; } = "";
 
+        /// <summary>是否将 Content 作为 Scriban 模板渲染；thinking 与各 JSON 字段不参与渲染。</summary>
+        [NodeProperty("prop.advanced_fragment.use_scriban", HintKey = "prop.advanced_fragment.use_scriban.hint", Order = 2)]
+        public bool UseScriban { get; set; }
+
         /// <summary>
         /// 图像内容块数组（JSON）。元素可以是 base64 字符串、data URL，或
         /// { "mimeType": "image/png", "base64": "..." } / { "mimeType": "image/png", "fileName": "..." } 对象。
         /// 编辑器会以文件存储（fileName）或内联（base64）方式写入，取决于全局图像存储设置。
         /// </summary>
         [NodeProperty("prop.advanced_fragment.images_json", HintKey = "prop.advanced_fragment.images_json.hint",
-            Editor = NodePropertyEditor.ImageList, Order = 2)]
+            Editor = NodePropertyEditor.ImageList, Order = 3)]
         public string ImagesJson { get; set; } = "";
 
         /// <summary>tool_result 消息对应的 tool_call_id（写入 ChatMessage.id）。</summary>
-        [NodeProperty("prop.advanced_fragment.tool_call_id", HintKey = "prop.advanced_fragment.tool_call_id.hint", Order = 3)]
+        [NodeProperty("prop.advanced_fragment.tool_call_id", HintKey = "prop.advanced_fragment.tool_call_id.hint", Order = 4)]
         public string ToolCallId { get; set; } = "";
 
         /// <summary>
@@ -47,15 +53,15 @@ namespace ShimmerChatBuiltin.Fragments
         /// { "id": "call_1", "name": "tool", "arguments": { ... }, "index": 0 }。
         /// arguments 为对象时会序列化成字符串。
         /// </summary>
-        [NodeProperty("prop.advanced_fragment.tool_calls_json", HintKey = "prop.advanced_fragment.tool_calls_json.hint", MultiLine = true, Order = 4)]
+        [NodeProperty("prop.advanced_fragment.tool_calls_json", HintKey = "prop.advanced_fragment.tool_calls_json.hint", MultiLine = true, Order = 5)]
         public string ToolCallsJson { get; set; } = "";
 
         /// <summary>assistant 消息的 reasoning_content（thinking）。</summary>
-        [NodeProperty("prop.advanced_fragment.thinking", HintKey = "prop.advanced_fragment.thinking.hint", MultiLine = true, Order = 5)]
+        [NodeProperty("prop.advanced_fragment.thinking", HintKey = "prop.advanced_fragment.thinking.hint", MultiLine = true, Order = 6)]
         public string Thinking { get; set; } = "";
 
         /// <summary>消息级自定义参数（JSON 对象），会合并到请求体的 message 对象中。</summary>
-        [NodeProperty("prop.advanced_fragment.custom_properties_json", HintKey = "prop.advanced_fragment.custom_properties_json.hint", MultiLine = true, Order = 6)]
+        [NodeProperty("prop.advanced_fragment.custom_properties_json", HintKey = "prop.advanced_fragment.custom_properties_json.hint", MultiLine = true, Order = 7)]
         public string CustomPropertiesJson { get; set; } = "";
 
         public async Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
@@ -66,6 +72,21 @@ namespace ShimmerChatBuiltin.Fragments
                     NodeErrorCodes.ParameterError,
                     "AdvancedFragment: tool_result fragments require a tool_call_id.",
                     "Set ToolCallId to the id of the assistant tool call this result answers.");
+            }
+
+            var content = Content ?? string.Empty;
+            if (UseScriban)
+            {
+                var rendered = ScribanPromptRenderer.Render(Content ?? string.Empty, new ScriptObject());
+                if (!rendered.Success)
+                {
+                    return Fail(
+                        NodeErrorCodes.TemplateRenderError,
+                        context.Env.Persistent.LocService.Format("node_err.template_render_failed", rendered.ErrorText),
+                        rendered.Details);
+                }
+
+                content = rendered.Text ?? string.Empty;
             }
 
             var (images, imageFailure) = await ParseAndResolveImagesAsync(context);
@@ -82,7 +103,7 @@ namespace ShimmerChatBuiltin.Fragments
 
             var message = new ChatMessage
             {
-                Content = Content ?? string.Empty,
+                Content = content,
                 // 空字符串表示不携带：客户端把非 null 的 thinking 一律回传成 reasoning_content
                 thinking = string.IsNullOrEmpty(Thinking) ? null : Thinking,
                 Images = images,

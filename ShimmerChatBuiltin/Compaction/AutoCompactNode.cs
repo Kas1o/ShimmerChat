@@ -3,6 +3,7 @@ using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Compaction;
 using ShimmerChatLib.Generation;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.Compaction
 {
@@ -21,12 +22,17 @@ namespace ShimmerChatBuiltin.Compaction
     {
         public const string ConversationPlaceholder = "{conversation}";
 
-        public const string DefaultPromptTemplate =
+        private const string DefaultPromptInstructions =
             "Compress the following conversation into a concise handoff summary. " +
             "Preserve the user's goals, important facts, decisions, constraints, open tasks, " +
             "and exact names, numbers or identifiers needed to continue. " +
-            "Output only the summary, in the same language as the conversation.\n\n" +
-            ConversationPlaceholder;
+            "Output only the summary, in the same language as the conversation.";
+
+        public const string DefaultPromptTemplate =
+            DefaultPromptInstructions + "\n\n" + ConversationPlaceholder;
+
+        internal const string DefaultScribanTemplate =
+            DefaultPromptInstructions + "\n\n{{ conversation }}";
 
         [NodeProperty("prop.auto_compact.min_messages", HintKey = "prop.auto_compact.min_messages.hint", Order = 10)]
         public int MinMessages { get; set; } = 20;
@@ -44,6 +50,20 @@ namespace ShimmerChatBuiltin.Compaction
             HintKey = "prop.auto_compact.prompt_template.hint", Order = 14, MultiLine = true)]
         public string PromptTemplate { get; set; } = DefaultPromptTemplate;
 
+        /// <summary>是否用 Scriban 模板生成摘要 Prompt；关闭时保留旧的占位符替换行为。</summary>
+        [NodeProperty("prop.auto_compact.use_scriban",
+            HintKey = "prop.auto_compact.use_scriban.hint", Order = 15)]
+        public bool UseScriban { get; set; }
+
+        /// <summary>
+        /// Scriban 模板。可用变量：conversation（旧格式的完整对话文本）、transcript（仅新消息转录）、
+        /// messages（sender / role / content / tool_calls / has_tool_calls / images_omitted）、
+        /// previous_summary、message_count、candidate_count。
+        /// </summary>
+        [NodeProperty("prop.auto_compact.template",
+            HintKey = "prop.auto_compact.template.hint", Order = 16, MultiLine = true)]
+        public string Template { get; set; } = DefaultScribanTemplate;
+
         public async Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
         {
             var env = context.Env;
@@ -57,7 +77,7 @@ namespace ShimmerChatBuiltin.Compaction
                     $"MinMessages={MinMessages}, MinChars={MinChars}, KeepRecentMessages={KeepRecentMessages}.");
             }
 
-            if (!PromptTemplate.Contains(ConversationPlaceholder, StringComparison.Ordinal))
+            if (!UseScriban && !PromptTemplate.Contains(ConversationPlaceholder, StringComparison.Ordinal))
             {
                 return NodeResult.Failure(
                     NodeErrorCodes.ParameterError,
@@ -109,11 +129,28 @@ namespace ShimmerChatBuiltin.Compaction
                     "AutoCompactNode requires TransientEnv.API; place API Select before this node.");
             }
 
-            var transcript = BuildTranscript(candidate);
-            var conversation = previousAnchor == null
-                ? transcript
-                : $"Previous compact summary:\n{previousAnchor.Data.Text}\n\nNew messages to incorporate:\n{transcript}";
-            var prompt = PromptTemplate.Replace(ConversationPlaceholder, conversation, StringComparison.Ordinal);
+            string prompt;
+            if (UseScriban)
+            {
+                var rendered = RenderPrompt(candidate, previousAnchor?.Data.Text, Template);
+                if (!rendered.Success)
+                {
+                    return NodeResult.Failure(
+                        NodeErrorCodes.TemplateRenderError,
+                        loc.Format("node_err.template_render_failed", rendered.ErrorText),
+                        rendered.Details);
+                }
+
+                prompt = rendered.Text ?? string.Empty;
+            }
+            else
+            {
+                var transcript = BuildTranscript(candidate);
+                var conversation = previousAnchor == null
+                    ? transcript
+                    : $"Previous compact summary:\n{previousAnchor.Data.Text}\n\nNew messages to incorporate:\n{transcript}";
+                prompt = PromptTemplate.Replace(ConversationPlaceholder, conversation, StringComparison.Ordinal);
+            }
 
             string summary;
             try
@@ -217,6 +254,48 @@ namespace ShimmerChatBuiltin.Compaction
             if (message.ToolCalls != null)
                 count += message.ToolCalls.Sum(call => (call.name?.Length ?? 0) + (call.arguments?.Length ?? 0));
             return count;
+        }
+
+        /// <summary>构造自动压缩模板模型；messages 跳过正在重新生成的占位消息，与旧转录一致。</summary>
+        internal static ScribanRenderResult RenderPrompt(
+            IReadOnlyList<Message> candidate,
+            string? previousSummary,
+            string template)
+        {
+            var transcript = BuildTranscript(candidate);
+            var conversation = previousSummary == null
+                ? transcript
+                : $"Previous compact summary:\n{previousSummary}\n\nNew messages to incorporate:\n{transcript}";
+
+            var messages = new List<object?>();
+            foreach (var message in candidate)
+            {
+                if (message.GenerationState == MessageGenerationState.Regenerating)
+                    continue;
+
+                var calls = ScribanPromptRenderer.CreateArray(
+                    (message.ToolCalls ?? []).Select(call =>
+                        (object?)ScribanPromptRenderer.CreateObject(
+                            ("id", call.id ?? string.Empty),
+                            ("name", call.name ?? string.Empty),
+                            ("arguments", call.arguments ?? string.Empty))));
+                messages.Add(ScribanPromptRenderer.CreateObject(
+                    ("sender", message.sender),
+                    ("role", RoleLabel(message.sender)),
+                    ("content", message.Content ?? string.Empty),
+                    ("tool_calls", calls),
+                    ("has_tool_calls", message.ToolCalls is { Count: > 0 }),
+                    ("images_omitted", message.Images is { Count: > 0 })));
+            }
+
+            var model = ScribanPromptRenderer.CreateModel(
+                ("conversation", conversation),
+                ("transcript", transcript),
+                ("previous_summary", previousSummary),
+                ("messages", ScribanPromptRenderer.CreateArray(messages)),
+                ("message_count", messages.Count),
+                ("candidate_count", candidate.Count));
+            return ScribanPromptRenderer.Render(template, model);
         }
 
         private static string BuildTranscript(IEnumerable<Message> messages)

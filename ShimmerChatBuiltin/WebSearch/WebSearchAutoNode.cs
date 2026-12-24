@@ -2,6 +2,7 @@ using SharperLLM.Util;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
+using ShimmerChatBuiltin.Templating;
 
 namespace ShimmerChatBuiltin.WebSearch
 {
@@ -29,6 +30,8 @@ namespace ShimmerChatBuiltin.WebSearch
         internal const string DefaultHeader =
             "The following are live web search results. Answer the user's latest message using them " +
             "and cite the source URLs. If the results do not contain the answer, say so instead of guessing.";
+
+        internal const string DefaultScribanTemplate = "{{ formatted_results }}";
 
 
         /// <summary>
@@ -73,8 +76,19 @@ namespace ShimmerChatBuiltin.WebSearch
         [NodeProperty("prop.web_search_auto.header", HintKey = "prop.web_search_auto.header.hint", Order = 9, MultiLine = true)]
         public string Header { get; set; } = DefaultHeader;
 
+        /// <summary>是否用 Scriban 模板生成搜索结果块；Header 仍作为块前缀保留。</summary>
+        [NodeProperty("prop.web_search_auto.use_scriban", HintKey = "prop.web_search_auto.use_scriban.hint", Order = 10)]
+        public bool UseScriban { get; set; }
+
+        /// <summary>
+        /// Scriban 模板。可用变量：query、provider、result_count、max_content_chars、
+        /// formatted_results，以及 results（index / title / url / published_date / source / snippet / content / score）。
+        /// </summary>
+        [NodeProperty("prop.web_search_auto.template", HintKey = "prop.web_search_auto.template.hint", Order = 11, MultiLine = true)]
+        public string Template { get; set; } = DefaultScribanTemplate;
+
         /// <summary>取不到查询词 / 搜索失败时的行为</summary>
-        [NodeProperty("prop.web_search_auto.on_failure", HintKey = "prop.web_search_auto.on_failure.hint", Order = 10)]
+        [NodeProperty("prop.web_search_auto.on_failure", HintKey = "prop.web_search_auto.on_failure.hint", Order = 12)]
         public WebSearchFailureBehavior OnFailure { get; set; } = WebSearchFailureBehavior.FailGeneration;
 
         public async Task<NodeResult> ExecuteAsync(PreNodeExecutionContext context)
@@ -140,8 +154,26 @@ namespace ShimmerChatBuiltin.WebSearch
                 return NodeResult.SuccessResult();
             }
 
-            var block = WebSearchFormatter.FormatResults(
-                response, query, resolution.Provider.DisplayName, config.MaxContentChars);
+            string block;
+            if (UseScriban)
+            {
+                var rendered = RenderInjectionTemplate(
+                    response, query, resolution.Provider.DisplayName, config.MaxContentChars, Template);
+                if (!rendered.Success)
+                {
+                    return NodeResult.Failure(
+                        NodeErrorCodes.TemplateRenderError,
+                        loc.Format("node_err.template_render_failed", rendered.ErrorText),
+                        rendered.Details);
+                }
+
+                block = rendered.Text ?? string.Empty;
+            }
+            else
+            {
+                block = WebSearchFormatter.FormatResults(
+                    response, query, resolution.Provider.DisplayName, config.MaxContentChars);
+            }
 
             if (!string.IsNullOrWhiteSpace(Header))
                 block = Header.Trim() + Environment.NewLine + Environment.NewLine + block;
@@ -160,6 +192,36 @@ namespace ShimmerChatBuiltin.WebSearch
             });
 
             return NodeResult.SuccessResult();
+        }
+
+        /// <summary>构造搜索结果注入模板的模型；formatted_results 保留旧格式供默认模板直接使用。</summary>
+        internal static ScribanRenderResult RenderInjectionTemplate(
+            WebSearchResponse response,
+            string query,
+            string providerDisplayName,
+            int maxContentChars,
+            string template)
+        {
+            var formatted = WebSearchFormatter.FormatResults(
+                response, query, providerDisplayName, maxContentChars);
+            var results = ScribanPromptRenderer.CreateArray(response.Results.Select((item, index) =>
+                (object?)ScribanPromptRenderer.CreateObject(
+                    ("index", index + 1),
+                    ("title", string.IsNullOrWhiteSpace(item.Title) ? "(untitled)" : item.Title),
+                    ("url", item.Url ?? string.Empty),
+                    ("published_date", item.PublishedDate ?? string.Empty),
+                    ("source", item.Source ?? string.Empty),
+                    ("snippet", WebSearchFormatter.Truncate(item.Snippet, maxContentChars) ?? string.Empty),
+                    ("content", WebSearchFormatter.Truncate(item.Content, maxContentChars) ?? string.Empty),
+                    ("score", item.Score))));
+            var model = ScribanPromptRenderer.CreateModel(
+                ("query", query),
+                ("provider", providerDisplayName),
+                ("result_count", response.Results.Count),
+                ("max_content_chars", maxContentChars),
+                ("formatted_results", formatted),
+                ("results", results));
+            return ScribanPromptRenderer.Render(template, model);
         }
 
         /// <summary>取出查询词：最近一条用户消息，或节点配置的固定文本</summary>

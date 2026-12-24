@@ -212,5 +212,6 @@
   "node_err.decision_input_code_empty": "自定义输入代码不能为空。",
   "node_err.decision_input_code_compile_failed": "自定义输入代码编译失败：{0}",
   "node_err.decision_input_code_runtime_failed": "自定义输入代码执行失败：{0}",
-  "node_err.decision_input_code_empty_result": "自定义输入代码返回了空结果；最终表达式必须返回非空 string。"
+  "node_err.decision_input_code_empty_result": "自定义输入代码返回了空结果；最终表达式必须返回非空 string。",
+  "node_err.template_render_failed": "模板渲染失败：{0}"
 }

@@ -22,6 +22,7 @@ public class DynPromptSlotNodeTests : NodeTestBase
         slot.SourceType.Should().Be(typeof(DynPromptSlotNode));
         slot.Metadata.Should().ContainKey(DynPromptSlot.MetadataKey);
         slot.Metadata[DynPromptSlot.MetadataKey].Should().Be(true);
+        slot.Metadata[DynPromptSlot.TemplateMetadataKey].Should().Be(DynPromptSlot.DefaultTemplate);
     }
 
     [Fact]

@@ -287,4 +287,71 @@ public class WebSearchAutoNodeTests : NodeTestBase
         result.Message.Should().Contain("node_err.web_search_config_invalid");
         result.Details.Should().Contain("not valid JSON");
     }
+
+    [Fact]
+    public async Task UseScriban_RendersStructuredResultsAndKeepsHeaderPrefix()
+    {
+        SetupConfig(WebSearchTestData.ConfigJson(WebSearchProviderKind.Tavily, (WebSearchProviderKind.Tavily, "key")));
+        var node = CreateNode();
+        node.UseScriban = true;
+        node.Header = "HEADER";
+        node.Template =
+            "{{ query }}|{{ provider }}|{{ result_count }}\n" +
+            "{{ for result in results }}{{ result.index }}:{{ result.title }}={{ result.url }};{{ end }}";
+        var context = CreateContextWith(WebSearchTestData.CreateChatWithUserMessage("rust"));
+
+        var result = await node.ExecuteAsync(context);
+
+        result.Success.Should().BeTrue();
+        context.Env.Transient.Fragments.Should().ContainSingle();
+        context.Env.Transient.Fragments[0].Message.Content.Should().Be(
+            $"HEADER{Environment.NewLine}{Environment.NewLine}" +
+            "rust|Fake|1\n1:T1=https://example.com/1;");
+    }
+
+    [Fact]
+    public async Task UseScriban_DefaultTemplateMatchesLegacyInjectedText()
+    {
+        SetupConfig(WebSearchTestData.ConfigJson(WebSearchProviderKind.Tavily, (WebSearchProviderKind.Tavily, "key")));
+        _provider.Response = WebSearchResponse.Ok(
+        [
+            new WebSearchResultItem
+            {
+                Title = "T1", Url = "https://example.com/1", Snippet = "S1",
+                Content = "C1", PublishedDate = "2025-01-01", Source = "Example"
+            },
+            new WebSearchResultItem { Title = "", Url = "https://example.com/2" }
+        ]);
+
+        var legacyContext = CreateContextWith(WebSearchTestData.CreateChatWithUserMessage("q"));
+        var legacyNode = CreateNode();
+        (await legacyNode.ExecuteAsync(legacyContext)).Success.Should().BeTrue();
+        var legacy = legacyContext.Env.Transient.Fragments.Single().Message.Content;
+
+        var templateContext = CreateContextWith(WebSearchTestData.CreateChatWithUserMessage("q"));
+        var templateNode = CreateNode();
+        templateNode.UseScriban = true;
+        var templateResult = await templateNode.ExecuteAsync(templateContext);
+
+        templateResult.Success.Should().BeTrue();
+        templateContext.Env.Transient.Fragments.Single().Message.Content.Should().Be(legacy);
+    }
+
+    [Fact]
+    public async Task UseScribanInvalid_FailsWithoutInjectingFragment()
+    {
+        SetupConfig(WebSearchTestData.ConfigJson(WebSearchProviderKind.Tavily, (WebSearchProviderKind.Tavily, "key")));
+        var node = CreateNode();
+        node.UseScriban = true;
+        node.Template = "{{ missing_value }}";
+        var context = CreateContextWith(WebSearchTestData.CreateChatWithUserMessage("q"));
+
+        var result = await node.ExecuteAsync(context);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.TemplateRenderError);
+        result.Message.Should().Contain("node_err.template_render_failed");
+        result.Details.Should().NotBeNullOrWhiteSpace();
+        context.Env.Transient.Fragments.Should().BeEmpty();
+    }
 }

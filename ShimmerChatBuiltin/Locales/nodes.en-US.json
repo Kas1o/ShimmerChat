@@ -212,5 +212,6 @@
   "node_err.decision_input_code_empty": "Custom input code cannot be empty.",
   "node_err.decision_input_code_compile_failed": "Custom input code failed to compile: {0}",
   "node_err.decision_input_code_runtime_failed": "Custom input code failed at runtime: {0}",
-  "node_err.decision_input_code_empty_result": "Custom input code returned an empty result; the final expression must return a non-empty string."
+  "node_err.decision_input_code_empty_result": "Custom input code returned an empty result; the final expression must return a non-empty string.",
+  "node_err.template_render_failed": "Template rendering failed: {0}"
 }
