@@ -108,7 +108,7 @@ namespace ShimmerChatBuiltin.Memory
                 string memoryContent;
                 if (UseScriban)
                 {
-                    var renderedMemory = RenderMemories(hits, config.DisplayName, Template);
+                    var renderedMemory = RenderMemories(hits, config.DisplayName, Template, context);
                     if (!renderedMemory.Success)
                     {
                         return NodeResult.Failure(
@@ -171,7 +171,8 @@ namespace ShimmerChatBuiltin.Memory
         internal static ScribanRenderResult RenderMemories(
             IReadOnlyList<MemoryHit> hits,
             string profileName,
-            string template)
+            string template,
+            PreNodeExecutionContext? executionContext = null)
         {
             var distinctHits = hits
                 .GroupBy(hit => hit.Content, StringComparer.Ordinal)
@@ -185,11 +186,14 @@ namespace ShimmerChatBuiltin.Memory
                     ("score", hit.Score),
                     ("tags", hit.Tags),
                     ("updated_at", hit.UpdatedAt.ToString("O")))));
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("memories", memories),
                 ("memory_text", memoryText),
                 ("memory_count", hits.Count),
                 ("profile", profileName));
+            var model = executionContext is null
+                ? nodeModel
+                : ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
             return ScribanPromptRenderer.Render(template, model);
         }
     }

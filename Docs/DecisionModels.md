@@ -117,7 +117,7 @@ API 的 `api_configs` 完全分离。
 - `fragments`：数组，元素字段 `index`（从 0 开始）、`role`（`user` / `assistant` / `system` / `tool_result`）、`content`；
 - `count`：片段数量。
 
-没有片段时仍直接失败，不渲染模板。模板解析或渲染失败返回 `TEMPLATE_RENDER_ERROR`，不会调用决策模型。`UserInput` 与 `CustomCode` 不使用 Scriban 模板。模板属于可信扩展：可修改传入对象成员，宿主可用函数也可执行 IO；Node 编辑器与 [Prompt 模板（Scriban）](PromptTemplates.md) 中的警告不是运行时拦截。
+没有片段时仍直接失败，不渲染模板。模板解析或渲染失败返回 `TEMPLATE_RENDER_ERROR`，不会调用决策模型。`UserInput` 与 `CustomCode` 不使用 Scriban 模板。除上述专用变量外，模板还可以使用 `user`、`char`、`chat`、`agent`、`runtime_variables`、`shared_state`、`context`、`env` 等所有模板共享的执行上下文变量，详见 [Scriban 使用方法](使用方法/ScribanUsage.md)。模板属于可信扩展：可修改传入对象成员，宿主可用函数也可执行 IO；Node 编辑器与 [Prompt 模板（Scriban）](PromptTemplates.md) 中的警告不是运行时拦截。
 
 ### 3.2 `UserInput`
 

@@ -56,7 +56,7 @@ public sealed class DecisionInputResolver : IDecisionInputResolver
 
                 if (source.UseScriban)
                 {
-                    var rendered = RenderFullConversation(fragments, source.Template);
+                    var rendered = RenderFullConversation(fragments, source.Template, context);
                     if (!rendered.Success)
                     {
                         return DecisionInputResolution.Failure(
@@ -203,7 +203,9 @@ public sealed class DecisionInputResolver : IDecisionInputResolver
 
     /// <summary>用 Scriban 渲染 FullConversation 输入；fragments 暴露 role / content 供自定义排版。</summary>
     internal static ScribanRenderResult RenderFullConversation(
-        IReadOnlyList<ContextSegment> fragments, string template)
+        IReadOnlyList<ContextSegment> fragments,
+        string template,
+        PreNodeExecutionContext executionContext)
     {
         var conversation = FormatConversation(fragments);
         var items = ScribanPromptRenderer.CreateArray(fragments.Select((fragment, index) =>
@@ -211,10 +213,11 @@ public sealed class DecisionInputResolver : IDecisionInputResolver
                 ("index", index),
                 ("role", RoleName(fragment.From)),
                 ("content", fragment.Message.Content ?? string.Empty))));
-        var model = ScribanPromptRenderer.CreateModel(
+        var nodeModel = ScribanPromptRenderer.CreateModel(
             ("conversation", conversation),
             ("fragments", items),
             ("count", items.Count));
+        var model = ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
         return ScribanPromptRenderer.Render(template, model);
     }
 

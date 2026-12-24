@@ -37,7 +37,11 @@ namespace ShimmerChatBuiltin.DynPrompt
         /// 追加一条词条并按槽位模板重新生成整个槽位内容。原始累积文本与词条列表保存在元数据里，
         /// 模板每次从数据重算，而不是在上一次渲染结果后面继续拼接。渲染失败时不改动槽位。
         /// </summary>
-        internal static ScribanRenderResult AppendContent(ContextSegment slot, string termName, string termContent)
+        internal static ScribanRenderResult AppendContent(
+            ContextSegment slot,
+            string termName,
+            string termContent,
+            PreNodeExecutionContext executionContext)
         {
             var content = termContent ?? string.Empty;
             var template = slot.Metadata.TryGetValue(TemplateMetadataKey, out var templateValue)
@@ -65,12 +69,13 @@ namespace ShimmerChatBuiltin.DynPrompt
                 (object?)ScribanPromptRenderer.CreateObject(
                     ("name", item.Name),
                     ("content", item.Content))));
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("content", nextRawContent),
                 ("items", scriptItems),
                 ("count", nextItems.Count),
                 ("added_name", termName),
                 ("added_content", content));
+            var model = ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
             var rendered = ScribanPromptRenderer.Render(template, model);
             if (!rendered.Success)
                 return rendered;

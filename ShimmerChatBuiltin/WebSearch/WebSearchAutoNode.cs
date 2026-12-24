@@ -158,7 +158,7 @@ namespace ShimmerChatBuiltin.WebSearch
             if (UseScriban)
             {
                 var rendered = RenderInjectionTemplate(
-                    response, query, resolution.Provider.DisplayName, config.MaxContentChars, Template);
+                    response, query, resolution.Provider.DisplayName, config.MaxContentChars, Template, context);
                 if (!rendered.Success)
                 {
                     return NodeResult.Failure(
@@ -200,7 +200,8 @@ namespace ShimmerChatBuiltin.WebSearch
             string query,
             string providerDisplayName,
             int maxContentChars,
-            string template)
+            string template,
+            PreNodeExecutionContext executionContext)
         {
             var formatted = WebSearchFormatter.FormatResults(
                 response, query, providerDisplayName, maxContentChars);
@@ -214,13 +215,14 @@ namespace ShimmerChatBuiltin.WebSearch
                     ("snippet", WebSearchFormatter.Truncate(item.Snippet, maxContentChars) ?? string.Empty),
                     ("content", WebSearchFormatter.Truncate(item.Content, maxContentChars) ?? string.Empty),
                     ("score", item.Score))));
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("query", query),
                 ("provider", providerDisplayName),
                 ("result_count", response.Results.Count),
                 ("max_content_chars", maxContentChars),
                 ("formatted_results", formatted),
                 ("results", results));
+            var model = ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
             return ScribanPromptRenderer.Render(template, model);
         }
 

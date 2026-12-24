@@ -123,7 +123,7 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
             {
                 var rendered = RenderPrompts(
                     chat.Name, conversation.LegacyText, conversation.Turns,
-                    SystemTemplate, Template);
+                    SystemTemplate, Template, context);
                 if (!rendered.Success)
                 {
                     return Fail(
@@ -241,17 +241,21 @@ namespace ShimmerChatBuiltin.Misc.Node.PostGeneration
             string conversation,
             IReadOnlyList<(string Role, string Content)> turns,
             string systemTemplate,
-            string userTemplate)
+            string userTemplate,
+            PostNodeExecutionContext? executionContext = null)
         {
             var messages = ScribanPromptRenderer.CreateArray(turns.Select(turn =>
                 (object?)ScribanPromptRenderer.CreateObject(
                     ("role", turn.Role),
                     ("content", turn.Content))));
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("conversation", conversation),
                 ("current_title", currentTitle),
                 ("messages", messages),
                 ("message_count", messages.Count));
+            var model = executionContext is null
+                ? nodeModel
+                : ScribanExecutionContext.CreatePostModel(executionContext, nodeModel);
 
             var system = ScribanPromptRenderer.Render(systemTemplate, model);
             if (!system.Success)

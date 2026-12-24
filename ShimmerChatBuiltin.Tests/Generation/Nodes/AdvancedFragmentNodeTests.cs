@@ -262,7 +262,7 @@ public class AdvancedFragmentNodeTests : NodeTestBase
         var node = new AdvancedFragmentNode
         {
             From = PromptBuilder.From.assistant,
-            Content = "answer={{ 20 + 22 }}",
+            Content = "answer={{ 20 + 22 }}|{{ user }}",
             Thinking = "reasoning {{ 20 + 22 }}",
             ToolCallsJson = """[{ "id": "call_1", "name": "echo", "arguments": { "text": "{{ 20 + 22 }}" } }]""",
             CustomPropertiesJson = """{ "tag": "{{ 20 + 22 }}" }""",
@@ -274,7 +274,7 @@ public class AdvancedFragmentNodeTests : NodeTestBase
 
         result.Success.Should().BeTrue();
         var message = ctx.Env.Transient.Fragments.Single().Message;
-        message.Content.Should().Be("answer=42");
+        message.Content.Should().Be("answer=42|User");
         message.thinking.Should().Be("reasoning {{ 20 + 22 }}");
         message.toolCalls!.Single().arguments.Should().Be("""{"text":"{{ 20 + 22 }}"}""");
         message.CustomProperties!["tag"]!.ToString().Should().Be("{{ 20 + 22 }}");

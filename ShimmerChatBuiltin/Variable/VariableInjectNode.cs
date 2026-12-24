@@ -33,11 +33,12 @@ public class VariableInjectNode : IPreGenerationNode
         
 
 
-        var model = BuildTemplateModel(variables, out var formattedVariables);
+        var nodeModel = BuildTemplateModel(variables, out var formattedVariables);
 
         string content;
         if (UseScriban)
         {
+            var model = ScribanExecutionContext.CreatePreModel(context, nodeModel);
             var rendered = ScribanPromptRenderer.Render(Template, model);
             if (!rendered.Success)
             {

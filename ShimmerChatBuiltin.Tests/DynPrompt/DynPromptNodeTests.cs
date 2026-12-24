@@ -164,7 +164,7 @@ public class DynPromptNodeTests : NodeTestBase
         var ctx = CreateContext();
         var slotNode = new DynPromptSlotNode
         {
-            Template = "{{ count }}:{{ for item in items }}({{ item.name }}={{ item.content }}){{ end }}|+{{ added_name }}={{ added_content }}"
+            Template = "{{ pipeline }}|{{ user }}|{{ chat.name }}|{{ count }}:{{ for item in items }}({{ item.name }}={{ item.content }}){{ end }}|+{{ added_name }}={{ added_content }}"
         };
         await slotNode.ExecuteAsync(ctx);
 
@@ -172,7 +172,7 @@ public class DynPromptNodeTests : NodeTestBase
 
         result.Success.Should().BeTrue();
         ctx.Env.Transient.Fragments.Single(f => DynPromptSlot.IsSlot(f))
-            .Message.Content.Should().Be("2:(a=first)(b=second)|+b=second");
+            .Message.Content.Should().Be("pre|User|TestChat|2:(a=first)(b=second)|+b=second");
     }
 
     [Fact]

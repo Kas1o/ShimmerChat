@@ -152,13 +152,13 @@ public class DecisionInputResolverTests
         {
             Mode = DecisionInputSourceMode.FullConversation,
             UseScriban = true,
-            Template = "{{ count }}|{{ for fragment in fragments }}{{ fragment.index }}:{{ fragment.role }}={{ fragment.content }};{{ end }}"
+            Template = "{{ pipeline }}|{{ user }}|{{ count }}|{{ for fragment in fragments }}{{ fragment.index }}:{{ fragment.role }}={{ fragment.content }};{{ end }}"
         };
 
         var result = await Resolver.ResolveAsync(source, context);
 
         result.Success.Should().BeTrue();
-        result.Input.Should().Be("2|0:system=sys;1:user=hello;");
+        result.Input.Should().Be("pre|User|2|0:system=sys;1:user=hello;");
     }
 
     [Fact]

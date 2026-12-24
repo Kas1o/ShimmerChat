@@ -1,7 +1,6 @@
 using SharperLLM.Util;
 using ShimmerChatLib.Generation;
 using ShimmerChatBuiltin.Templating;
-using Scriban.Runtime;
 
 namespace ShimmerChatBuiltin.Fragments
 {
@@ -33,7 +32,8 @@ namespace ShimmerChatBuiltin.Fragments
             var content = Content;
             if (UseScriban)
             {
-                var rendered = ScribanPromptRenderer.Render(Content, new ScriptObject());
+                var rendered = ScribanPromptRenderer.Render(
+                    Content, ScribanExecutionContext.CreatePreModel(context));
                 if (!rendered.Success)
                 {
                     return Task.FromResult(NodeResult.Failure(

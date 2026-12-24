@@ -108,7 +108,7 @@ namespace ShimmerChatBuiltin.Compaction
             var injectedContent = anchor.Data.Text;
             if (UseScriban)
             {
-                var rendered = RenderSummary(anchor.Data, anchor.Message.Id, Template);
+                var rendered = RenderSummary(anchor.Data, anchor.Message.Id, Template, context);
                 if (!rendered.Success)
                 {
                     return Task.FromResult(NodeResult.Failure(
@@ -158,9 +158,13 @@ namespace ShimmerChatBuiltin.Compaction
             return Task.FromResult(NodeResult.SuccessResult());
         }
 
-        internal static ScribanRenderResult RenderSummary(CompactData data, Guid anchorMessageId, string template)
+        internal static ScribanRenderResult RenderSummary(
+            CompactData data,
+            Guid anchorMessageId,
+            string template,
+            PreNodeExecutionContext executionContext)
         {
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("summary", data.Text),
                 ("source", data.Source ?? string.Empty),
                 ("hash", data.Hash ?? string.Empty),
@@ -168,6 +172,7 @@ namespace ShimmerChatBuiltin.Compaction
                 ("compressed_through_message_id", data.CompressedThroughMessageId),
                 ("created_at_utc", data.CreatedAtUtc.ToString("O")),
                 ("anchor_message_id", anchorMessageId.ToString()));
+            var model = ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
             return ScribanPromptRenderer.Render(template, model);
         }
 

@@ -43,10 +43,11 @@ namespace ShimmerChatBuiltin.Fragments
                         ("index", index),
                         ("role", segment.From.ToString()),
                         ("content", segment.Message.Content ?? string.Empty))));
-                var model = ScribanPromptRenderer.CreateModel(
+                var nodeModel = ScribanPromptRenderer.CreateModel(
                     ("fragments", items),
                     ("count", items.Count),
                     ("target_role", TargetRole.ToString().ToLowerInvariant()));
+                var model = ScribanExecutionContext.CreatePreModel(context, nodeModel);
                 var rendered = ScribanPromptRenderer.Render(Template, model);
                 if (!rendered.Success)
                 {

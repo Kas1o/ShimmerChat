@@ -132,7 +132,7 @@ namespace ShimmerChatBuiltin.Compaction
             string prompt;
             if (UseScriban)
             {
-                var rendered = RenderPrompt(candidate, previousAnchor?.Data.Text, Template);
+                var rendered = RenderPrompt(candidate, previousAnchor?.Data.Text, Template, context);
                 if (!rendered.Success)
                 {
                     return NodeResult.Failure(
@@ -260,7 +260,8 @@ namespace ShimmerChatBuiltin.Compaction
         internal static ScribanRenderResult RenderPrompt(
             IReadOnlyList<Message> candidate,
             string? previousSummary,
-            string template)
+            string template,
+            PreNodeExecutionContext executionContext)
         {
             var transcript = BuildTranscript(candidate);
             var conversation = previousSummary == null
@@ -288,13 +289,14 @@ namespace ShimmerChatBuiltin.Compaction
                     ("images_omitted", message.Images is { Count: > 0 })));
             }
 
-            var model = ScribanPromptRenderer.CreateModel(
+            var nodeModel = ScribanPromptRenderer.CreateModel(
                 ("conversation", conversation),
                 ("transcript", transcript),
                 ("previous_summary", previousSummary),
                 ("messages", ScribanPromptRenderer.CreateArray(messages)),
                 ("message_count", messages.Count),
                 ("candidate_count", candidate.Count));
+            var model = ScribanExecutionContext.CreatePreModel(executionContext, nodeModel);
             return ScribanPromptRenderer.Render(template, model);
         }
 

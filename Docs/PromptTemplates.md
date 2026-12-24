@@ -2,7 +2,7 @@
 
 ShimmerChatBuiltin 使用 [Scriban](https://github.com/scriban/scriban) 7.7.0 作为可编辑 Prompt 的模板引擎。模板属于**可信的作者扩展**，不是隔离或沙箱机制。
 
-本文是各节点的完整变量与行为参考；第一次写模板、想看分步说明和可直接套用的示例，请先读 [Scriban 使用方法](./使用方法/ScribanUsage.md)。
+本文是各节点的完整字段、变量与行为参考；想按“共享变量 / 节点专用变量 / 业务示例”查阅，请看 [Scriban 使用方法](./使用方法/ScribanUsage.md)。
 
 > **警告：不要让不可信来源控制模板。**  
 > Scriban 模板可以读取传入数据、修改传入对象的公开成员，也可以调用宿主或其他可用函数执行 IO。运行时不会拦截这些操作，也不会针对 IO 或对外赋值额外告警；相关限制只写在节点编辑器提示和本说明里。只有模板解析或渲染失败才会以 `TEMPLATE_RENDER_ERROR` 中止当前节点。
@@ -16,12 +16,28 @@ ShimmerChatBuiltin 使用 [Scriban](https://github.com/scriban/scriban) 7.7.0 �
 - 开关打开后使用的是新模板字段，旧字段原样保留用于关闭时的兼容路径。旧 `{conversation}` / `{input}` / `{0}` 语法不会自动转换成 Scriban；需要自行改写为新字段。
 - 下列变量名与嵌套字段名均为渲染模型里的固定名称，大小写按表中写法使用。
 
+### 所有模板共享的执行上下文
+
+除了下文各节点的专用变量，**每个 Scriban 模板**还会注入同一套执行上下文。节点专用变量若与共享变量同名会覆盖共享值；当前命名已避开冲突（原始片段/消息/变量映射使用 `context_fragments`、`chat_messages`、`runtime_variables` 等名称）。
+
+| 分组 | 顶层变量 |
+|---|---|
+| 常用值 | `user`、`char`、`chat_name`、`agent_name`、`chat_guid`、`agent_guid`、`pipeline`（`"pre"` / `"post"`）、`node_id`、`node_name`、`round_index`、`response_text`、`cancellation_requested` |
+| 变量与状态 | `runtime_variables`（Agent 与对话变量合并，对话覆盖 Agent）、`agent_variables`、`chat_variables`、`shared_state`、`shared_state_count` |
+| 对话与上下文 | `chat`、`agent`、`chat_messages`、`all_messages`、`chat_message_count`、`all_message_count`、`context_fragments`、`pre_fragments`、`fragment_count`、`tools`、`tool_count` |
+| 原始环境与服务 | `context`、`env`、`persistent`、`transient`、`api`、`generation_context`、`environment_descriptor`、`capabilities`、`resources`、`response_message`、`current_message`、`loop_directive`、`tool_calls_handled`、`chat_mutated`、`cancellation_token` |
+
+- `user` 与 `char` 分别与旧 ST 宏的当前用户名、角色名取值一致，因此在 Scriban 模板中可以直接写 `{{ user }}` / `{{ char }}`。
+- `context` / `env` / `persistent` / `chat` / `agent` / `shared_state` 等是**真实对象引用**，属性按 Scriban 默认规则映射为 `chat.name`、`env.transient.fragments`、`env.response_text` 等；对它们的合法赋值会影响当前执行环境。顶层集合和变量映射是渲染时的数组/值快照，原始实时集合通过 `chat.messages`、`transient.fragments` 等访问。
+- 前生成提供 `transient`、`api`、`node_id`、`node_name`，后生成这些值为 null；后生成提供 `response_text`、`response_message`、`current_message`、`round_index`、`loop_directive`、`tool_calls_handled`、`chat_mutated`，前生成这些值为 null。其余变量两种管线都可用。
+- 完整分类说明和业务示例见 [Scriban 使用方法](使用方法/ScribanUsage.md)。
+
 ## 2. 片段节点
 
 | 节点 | 开关 | 模板字段 | 可用变量 |
 |---|---|---|---|
-| `FragmentNode` | `UseScriban` | `Content` 本身 | 无 |
-| `AdvancedFragmentNode` | `UseScriban` | `Content` 本身 | 无 |
+| `FragmentNode` | `UseScriban` | `Content` 本身 | 无节点专用变量；可使用上面的共享执行上下文 |
+| `AdvancedFragmentNode` | `UseScriban` | `Content` 本身 | 无节点专用变量；可使用上面的共享执行上下文 |
 
 - 关闭时 `Content` 按字面文本发送，其中的 `{{ ... }}` 不会解释。
 - `AdvancedFragmentNode` 只渲染 `Content`；`Thinking`、`ImagesJson`、`ToolCallsJson`、`CustomPropertiesJson` 与 `ToolCallId` 均保持字面值或原有 JSON/结构解析，不参与模板。
@@ -144,6 +160,6 @@ ShimmerChatBuiltin 使用 [Scriban](https://github.com/scriban/scriban) 7.7.0 �
 ## 8. 不在本模板范围内
 
 - 变量注入之外的 `DynPrompt` 触发规则 DSL 仍是独立语言，不替换为 Scriban；词条正文只在注入槽模板的 `items` / `added_content` 等变量中作为数据使用。
-- `STStyleMacroNode` 的 `{{user}}` / `{{char}}` 全局替换仍是旧机制。它与 Scriban 共用 `{{ }}` 语法，同一段文本不要同时交给两者解释。
+- `STStyleMacroNode` 的 `{{user}}` / `{{char}}` 全局替换仍是旧节点机制；Scriban 模板已通过共享变量 `user` / `char` 提供相同取值，使用 Scriban 的片段不要同时再套该宏节点。模板输出后若又被传入含旧宏的未渲染文本，仍可能被该全局节点再次扫描，需自行避免混用。
 - 图像生成的自定义 ComfyUI 工作流仍使用独立的 `{{参数名}}` JSON 占位符引擎；代码中已留注释，未来可能需要迁移到 Scriban，但当前保留 JSON 内外转义语义，不与 Prompt 模板混用。
 - 工具说明、工具结果信封、WebSearch 查询改写提示词与后生成 `RequestCompactNode` 不在本次接入范围。

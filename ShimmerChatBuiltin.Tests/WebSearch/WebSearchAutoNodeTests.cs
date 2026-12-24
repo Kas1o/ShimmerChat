@@ -296,7 +296,7 @@ public class WebSearchAutoNodeTests : NodeTestBase
         node.UseScriban = true;
         node.Header = "HEADER";
         node.Template =
-            "{{ query }}|{{ provider }}|{{ result_count }}\n" +
+            "{{ pipeline }}|{{ user }}|{{ chat_name }}|{{ query }}|{{ provider }}|{{ result_count }}\n" +
             "{{ for result in results }}{{ result.index }}:{{ result.title }}={{ result.url }};{{ end }}";
         var context = CreateContextWith(WebSearchTestData.CreateChatWithUserMessage("rust"));
 
@@ -306,7 +306,7 @@ public class WebSearchAutoNodeTests : NodeTestBase
         context.Env.Transient.Fragments.Should().ContainSingle();
         context.Env.Transient.Fragments[0].Message.Content.Should().Be(
             $"HEADER{Environment.NewLine}{Environment.NewLine}" +
-            "rust|Fake|1\n1:T1=https://example.com/1;");
+            "pre|User|TestChat|rust|Fake|1\n1:T1=https://example.com/1;");
     }
 
     [Fact]

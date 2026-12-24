@@ -368,7 +368,7 @@ public class AutoCompactNodeTests : CompactionTestBase
             MinChars = int.MaxValue,
             KeepRecentMessages = 1,
             UseScriban = true,
-            Template = "COUNT={{ message_count }}|" +
+            Template = "{{ pipeline }}|{{ chat_name }}|COUNT={{ message_count }}|" +
                        "{{ for message in messages }}{{ message.role }}:{{ message.content }};{{ end }}"
         };
 
@@ -377,7 +377,7 @@ public class AutoCompactNodeTests : CompactionTestBase
         result.Success.Should().BeTrue();
         client.Requests.Should().ContainSingle();
         client.Requests[0].Messages.Single().Item1.Content
-            .Should().Be("COUNT=3|User:old-0;Assistant:old-1;User:old-2;");
+            .Should().Be("pre|TestChat|COUNT=3|User:old-0;Assistant:old-1;User:old-2;");
         chat.Messages.Should().Contain(message => message.Content == "SUMMARY");
     }
 
@@ -816,7 +816,7 @@ public class ApplyCompactNodeTests : CompactionTestBase
         var node = new ApplyCompactNode
         {
             UseScriban = true,
-            Template = "SUMMARY[{{ compressed_count }}|{{ source }}|{{ anchor_message_id }}]\n{{ summary }}"
+            Template = "{{ user }}@{{ pipeline }}:SUMMARY[{{ compressed_count }}|{{ source }}|{{ anchor_message_id }}]\n{{ summary }}"
         };
         var result = await node.ExecuteAsync(context);
 
@@ -824,7 +824,7 @@ public class ApplyCompactNodeTests : CompactionTestBase
         var compact = context.Env.Transient.Fragments.Single(fragment =>
             fragment.Metadata.ContainsKey(ApplyCompactNode.CompactAppliedKey));
         compact.Message.Content.Should().Be(
-            $"SUMMARY[2|{CompactSources.PreGenerationAuto}|{anchor.Id}]\nHANDOFF");
+            $"User@pre:SUMMARY[2|{CompactSources.PreGenerationAuto}|{anchor.Id}]\nHANDOFF");
         compact.Metadata[ApplyCompactNode.CompactSourceKey].Should().Be(CompactSources.PreGenerationAuto);
         compact.Metadata[ApplyCompactNode.CompressedCountKey].Should().Be(2);
         compact.Metadata[ApplyCompactNode.CompactAnchorMessageIdKey].Should().Be(anchor.Id.ToString());

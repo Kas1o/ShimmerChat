@@ -53,7 +53,7 @@ public class MergeFragmentsNodeTests : NodeTestBase
         {
             TargetRole = MergeTargetRole.User,
             UseScriban = true,
-            Template = "{{ target_role }}:{{ count }}|{{ for fragment in fragments }}{{ fragment.index }}={{ fragment.role }}({{ fragment.content }});{{ end }}"
+            Template = "{{ pipeline }}|{{ user }}|{{ target_role }}:{{ count }}|{{ for fragment in fragments }}{{ fragment.index }}={{ fragment.role }}({{ fragment.content }});{{ end }}"
         };
         var env = new PreGenerationEnv(CreatePersistentEnv());
         env.Transient.Fragments.Add(new ContextSegment
@@ -68,7 +68,7 @@ public class MergeFragmentsNodeTests : NodeTestBase
         ctx.Env.Transient.Fragments.Should().ContainSingle();
         ctx.Env.Transient.Fragments[0].From.Should().Be(PromptBuilder.From.user);
         ctx.Env.Transient.Fragments[0].Message.Content
-            .Should().Be("user:2|0=system(A);1=assistant(B);");
+            .Should().Be("pre|User|user:2|0=system(A);1=assistant(B);");
     }
 
     [Fact]
