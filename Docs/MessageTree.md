@@ -61,6 +61,9 @@
 - `ChatWriteCoordinator` 按 Chat GUID 维护最新代际。`Chat.LoadAndMigrate`、`Chat.LoadAllMessages`
   每次加载都会领取新代际，使此前所有 Chat 快照失去写入权；`GenerationSessionService.StartGeneration` /
   `StartContinuation` 每次开始生成也会领取新代际。
+- 只读的 `Chat.Load`（以及基于它的对话列表、`ChatSummary`、提供器来源判断等）不领取写代际，
+  也不会让活跃生成失效。离开对话页浏览 Agent 的对话列表、再回到仍在生成的会话时，页面复用会话
+  持有的 Chat 实例，不重新加载；因此中途退出界面不会中断后台生成。
 - 每次生成在独立的异步流作用域中运行（`ChatWriteCoordinator.Enter`），携带本次生成的租约。
   即使之后同一个 `Chat` 对象被新生成或 UI 重新领取了代际，旧异步流里再调用
   `AddMessage` / `SaveMessage` / `AddBranch` / `Delete...` / `Save` 等公开写入口都会抛出

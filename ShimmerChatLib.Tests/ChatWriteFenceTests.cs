@@ -93,6 +93,75 @@ public class ChatWriteFenceTests
         reloaded.Messages.Select(m => m.Content).Should().Equal("root", "new-branch");
     }
 
+    [Fact]
+    public void ReadOnlyLoad_DoesNotRevokeActiveGenerationLease()
+    {
+        var kv = new InMemoryKV();
+        var chat = new Chat { Name = "live" };
+        chat.AddMessage(Msg("root"));
+        chat.Save(kv);
+
+        var lease = chat.ClaimWriteLease();
+        // 生成中途离开对话页时，对话列表/摘要/来源检查会只读加载同一份 Chat。
+        var listSnapshot = Chat.Load(chat.Guid, kv);
+        var summarySnapshot = Chat.Load(chat.Guid, kv);
+
+        lease.IsCurrent.Should().BeTrue("只读加载不能撤销活跃生成的写所有权");
+        using (ChatWriteCoordinator.Enter(lease))
+            chat.AddMessage(Msg("streamed"));
+
+        // 只读快照本身仍不能冒充当前所有者写入。
+        var staleWrite = () => listSnapshot.AddMessage(Msg("from-read-snapshot"));
+        staleWrite.Should().Throw<ChatWriteConflictException>();
+        summarySnapshot.ProviderSource.Should().BeNull();
+
+        chat.Messages.Select(m => m.Content).Should().Equal("root", "streamed");
+    }
+
+    [Fact]
+    public void LoadAndMigrate_ClaimsOwnershipBeforeMigratingLegacyMessages()
+    {
+        var kv = new InMemoryKV();
+        var legacyMessage = Msg("legacy content");
+        var chatGuid = Guid.NewGuid();
+        var legacyJson = Newtonsoft.Json.JsonConvert.SerializeObject(new
+        {
+            Name = "LegacyChat",
+            Guid = chatGuid,
+            Messages = new List<Message> { legacyMessage },
+            CreateTime = DateTime.UtcNow,
+            LastModifyTime = DateTime.UtcNow,
+            LastMessagePreview = "",
+            MessageCount = 0
+        });
+        kv.Write("Chats", chatGuid.ToString(), legacyJson);
+
+        // 上一轮生成或旧页面仍持有写租约；打开会话必须接管所有权且迁移写入必须成功。
+        var previousOwner = new Chat { Name = "previous", Guid = chatGuid };
+        var oldLease = previousOwner.ClaimWriteLease();
+        var store = new InMemoryMessageStore();
+
+        var opened = Chat.LoadAndMigrate(chatGuid, kv, store);
+
+        oldLease.IsCurrent.Should().BeFalse();
+        opened.Messages.Should().ContainSingle(m => m.Content == "legacy content");
+        opened.ValidateTree().Should().BeNull();
+        store.GetMessageCount(chatGuid).Should().Be(1);
+        opened.AddMessage(Msg("after-open"));
+        opened.Messages.Select(m => m.Content).Should().Equal("legacy content", "after-open");
+    }
+
+    private sealed class InMemoryKV : Interface.IKVDataService
+    {
+        private readonly Dictionary<(string Space, string Key), string> _values = new();
+
+        public string? Read(string spaceId, string key)
+            => _values.TryGetValue((spaceId, key), out var value) ? value : null;
+
+        public void Write(string spaceId, string key, string value)
+            => _values[(spaceId, key)] = value;
+    }
+
     /// <summary>测试用的最小消息存储：按节点 Id 存取，行为与真实实现一致。</summary>
     private sealed class InMemoryMessageStore : Interface.IMessageStoreService
     {

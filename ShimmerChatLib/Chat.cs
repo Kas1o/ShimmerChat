@@ -99,8 +99,8 @@ namespace ShimmerChatLib
             var chat = JsonConvert.DeserializeObject<Chat>(chatJson)
                 ?? throw new InvalidOperationException($"Chat with GUID '{guid}' could not be deserialized.");
             chat.ResetRuntimeState();
-            // 重新加载即视为接管这份对话：旧页面/旧生成持有的 Chat 快照从此禁止写入。
-            chat.ClaimWriteLease();
+            // 只读加载不领取写代际：对话列表、摘要和来源检查可能在生成中途读取同一份 Chat，
+            // 不能让这些读取撤销正在运行生成的写所有权。需要写入的调用方必须显式 ClaimWriteLease。
             return chat;
         }
 
@@ -115,6 +115,9 @@ namespace ShimmerChatLib
             var chat = JsonConvert.DeserializeObject<Chat>(chatJson)
                 ?? throw new InvalidOperationException($"Chat with GUID '{guid}' could not be deserialized.");
             chat.ResetRuntimeState();
+            // 打开并迁移会话即视为接管这份对话：必须在迁移写入前领取新代际，
+            // 让旧页面/旧生成持有的 Chat 快照从此禁止写入。
+            chat.ClaimWriteLease();
 
             int existingCount = messageStore.GetMessageCount(guid);
             if (existingCount == 0)

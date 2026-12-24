@@ -46,6 +46,7 @@ namespace ShimmerChatLib
     /// 每次 <see cref="Chat.LoadAllMessages"/> / <see cref="Chat.LoadAndMigrate"/>、
     /// 页面/服务显式调用 <see cref="Chat.ClaimWriteLease"/>、以及每轮生成启动时都会推进代际。
     /// 旧 Chat 实例或旧生成作用域（见 <see cref="Enter"/>）的写入一律显式失败。
+    /// 只读的 <see cref="Chat.Load"/>（列表、摘要、来源检查等）不推进代际，不会撤销活跃生成的写所有权。
     /// </para>
     /// <para>
     /// 状态只存在于当前进程：重启后旧任务也随之消失，不需要持久化代际。
