@@ -148,7 +148,7 @@ public class PreGenerationPreset
 | `AutoCompactNode` | 按阈值用当前环境 API 自动生成 compact 摘要，并插入持久化锚点消息；可选 Scriban Prompt 模板（见 [Compact 系统](使用方法/CompactSystem.md)） |
 | `ApplyCompactNode` | 在 `AppendChatMessagesNode` 之后用最新 compact 锚点替换被压缩前缀；可选 Scriban 摘要包装模板 |
 
-`FragmentNode`、`AdvancedFragmentNode`、`MergeFragmentsNode`、`MemoryRetrieveNode`、`WebSearchAutoNode`、`VariableInjectNode`、`AutoCompactNode`、`ApplyCompactNode`、`AutoChatNameNode` 以及 Decision 的 `FullConversation` 输入支持可选 Scriban 模板。`UseScriban` 均默认关闭；DynPrompt 注入槽的 `Template` 默认 `{{ content }}`，保持旧输出。各字段、可用变量、失败语义与“模板是可信扩展、IO/对外赋值仅提示不拦截”的警告见 [Prompt 模板（Scriban）](PromptTemplates.md)。
+`FragmentNode`、`AdvancedFragmentNode`、`MergeFragmentsNode`、`MemoryRetrieveNode`、`WebSearchAutoNode`、`VariableInjectNode`、`AutoCompactNode`、`ApplyCompactNode`、`AutoChatNameNode` 以及 Decision 的 `FullConversation` 输入支持可选 Scriban 模板。`UseScriban` 均默认关闭；DynPrompt 注入槽的 `Template` 默认 `{{ content }}`，保持旧输出。各字段、可用变量、失败语义与“模板是可信扩展、IO/对外赋值仅提示不拦截”的警告见 [Prompt 模板（Scriban）](PromptTemplates.md)；入门与示例见 [Scriban 使用方法](./使用方法/ScribanUsage.md)。
 
 ### 复杂角色片段 `AdvancedFragmentNode`
 
