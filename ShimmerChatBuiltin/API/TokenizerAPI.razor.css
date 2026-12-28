@@ -1,0 +1,113 @@
+/* Tokenizer 测试区：原文高亮与 Token 详情 */
+.tz-source {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 12px;
+    border: 1px solid var(--su-border-0);
+    border-radius: var(--su-radius-md);
+    background: var(--su-surface-2);
+    color: var(--su-text-0);
+    font-family: var(--su-font-mono);
+    font-size: var(--su-font-sm);
+    line-height: 2;
+}
+
+.tz-source-token {
+    padding: 2px 1px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: outline-color var(--su-transition), filter var(--su-transition);
+}
+
+.tz-source-token:hover {
+    filter: brightness(1.08);
+}
+
+.tz-tone-0 { background: rgba(96, 165, 250, 0.22); }
+.tz-tone-1 { background: rgba(52, 211, 153, 0.22); }
+.tz-tone-2 { background: rgba(251, 191, 36, 0.24); }
+.tz-tone-3 { background: rgba(244, 114, 182, 0.22); }
+.tz-tone-4 { background: rgba(167, 139, 250, 0.24); }
+.tz-tone-5 { background: rgba(45, 212, 191, 0.22); }
+
+.tz-source-token.is-special {
+    background: rgba(156, 163, 175, 0.22);
+    color: var(--su-text-2);
+    font-style: italic;
+}
+
+.tz-source-token.is-selected,
+.tz-source-token.is-selected:hover {
+    outline: 2px solid var(--su-accent);
+    outline-offset: 1px;
+    filter: none;
+}
+
+.tz-token-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 8px;
+    border: 1px solid var(--su-border-0);
+    border-radius: var(--su-radius-md);
+    background: var(--su-surface-2);
+}
+
+.tz-token-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--su-border-0);
+    border-radius: 6px;
+    background: var(--su-surface-1);
+    color: var(--su-text-1);
+    font: inherit;
+    font-size: var(--su-font-xs);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--su-transition), background var(--su-transition);
+}
+
+.tz-token-item:hover {
+    border-color: var(--su-border-1);
+    background: var(--su-surface-3);
+}
+
+.tz-token-item.is-special {
+    border-style: dashed;
+}
+
+.tz-token-item.is-selected {
+    border-color: var(--su-accent);
+    background: var(--su-accent-soft);
+    box-shadow: 0 0 0 1px var(--su-accent);
+}
+
+.tz-token-index,
+.tz-token-meta {
+    color: var(--su-text-2);
+    font-family: var(--su-font-mono);
+    font-size: var(--su-font-xs);
+    white-space: nowrap;
+}
+
+.tz-token-index {
+    font-variant-numeric: tabular-nums;
+}
+
+.tz-token-text {
+    color: var(--su-text-0);
+    font-family: var(--su-font-mono);
+    font-weight: 600;
+    white-space: pre;
+}
+
+.tz-decoded {
+    display: block;
+    min-height: 1.5em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

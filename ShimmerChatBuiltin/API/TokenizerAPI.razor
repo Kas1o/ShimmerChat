@@ -1,245 +1,880 @@
+@using System.Text.Json
+@using Microsoft.Extensions.Logging
+@using ShimmerChatBuiltin.Tokenization
+@using ShimmerChatLib.Components
+@using ShimmerChatLib.Interface
 @inject IKVDataService KVData
 @inject ILocService Loc
+@inject ILogger<TokenizerAPI> Logger
 @implements IDisposable
-@attribute [PluginPanel("panel.tokenizer_api", "panel.tokenizer_api.desc")]
+@attribute [PluginPanel("panel.tokenizer_api", "panel.tokenizer_api.desc", Flush = true)]
 
-<div class="su-group su-flex su-flex-col su-gap-4">
-	<div class="su-form-group">
-		<label class="su-label">@Loc["api_config.tokenizer_model"]</label>
-		<div class="su-flex su-gap-2">
-			<input class="su-input su-flex-1" type="text" @bind="Model"
-				   placeholder="@Loc["api_config.tokenizer_model_placeholder"]"
-				   disabled="@_isLoading" />
-			<button class="su-btn su-btn-primary" @onclick="LoadTokenizer" disabled="@_isLoading">
-				@(_isLoading ? Loc["panel_tokenizer.loading"] : _tokenizer != null ? Loc["panel_tokenizer.reload"] : Loc["panel_tokenizer.load"])
-			</button>
-		</div>
-	</div>
+<ConfigShell T="TokenizerProfile"
+            Items="_profiles"
+            SelectedId="@_selectedId"
+            IdSelector="@(p => p.Id)"
+            NameSelector="@(p => p.Name)"
+            TypeSelector="@TypeLabel"
+            MetaSelector="@(p => string.IsNullOrWhiteSpace(p.ModelPath) ? Loc["tokenizer_config.no_path"] : p.ModelPath)"
+            SearchSelector="@(p => $"{p.Name} {p.ModelPath} {p.Id}")"
+            PinSelector="@(p => p.Pinned)"
+            Title="@Loc["panel.tokenizer_api"]"
+            Description="@Loc["panel.tokenizer_api.desc"]"
+            Icon="bi-braces"
+            Flush="true"
+            IsDirty="IsDirty"
+            LoadError="@_loadError"
+            StatusMessage="@_statusText"
+            StatusKind="@_statusKind"
+            OnCreate="CreateProfile"
+            OnSave="SaveProfiles"
+            OnSelect="SelectProfile"
+            OnClone="CloneProfile"
+            OnRename="RenameProfile"
+            OnDelete="DeleteProfile"
+            OnTogglePin="TogglePin"
+            OnRetry="Reload">
+    <ToolbarExtras>
+        <button type="button" class="su-btn su-btn-secondary su-btn-sm cfg-btn"
+                disabled="@(Current == null || _isLoading)"
+                @onclick="LoadTokenizer"
+                title="@Loc["panel_tokenizer.load"]" aria-label="@Loc["panel_tokenizer.load"]">
+            <i class="bi @(_isLoading ? "bi-hourglass-split" : "bi-arrow-repeat")"></i>
+            <span class="cfg-btn-label">
+                @(_isLoading
+                    ? Loc["panel_tokenizer.loading"]
+                    : ActiveTokenizer != null ? Loc["panel_tokenizer.reload"] : Loc["panel_tokenizer.load"])
+            </span>
+        </button>
+    </ToolbarExtras>
+    <Body>
+        @if (Current is { } profile)
+        {
+            var activeTokenizer = ActiveTokenizer;
+            var loadError = _loadErrorText != null
+                            && string.Equals(_loadErrorProfileId, profile.Id, StringComparison.Ordinal)
+                            && string.Equals(_loadErrorRawPath, profile.ModelPath, StringComparison.Ordinal)
+                ? _loadErrorText
+                : null;
+            var loadedPath = IsLoadedForCurrent ? _tokenizerFilePath : null;
 
-	@if (_statusMessage != null)
-	{
-		<div class="@(_isError ? "su-alert su-alert-error" : "su-alert su-alert-success")">
-			@_statusMessage
-		</div>
-	}
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-info-circle"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["tokenizer_config.basic"]</h3>
+                        <p>@Loc["tokenizer_config.basic_desc"]</p>
+                    </div>
+                </div>
 
-	<div class="su-form-group">
-		<label class="su-label">@Loc["panel_tokenizer.status"]</label>
-		<div class="su-text-sm">
-			@if (_tokenizer != null)
-			{
-				<div class="su-flex su-flex-col su-gap-1">
-					<span class="su-text-success">@Loc["panel_tokenizer.status_loaded"]</span>
-				</div>
-			}
-			else
-			{
-				<span class="su-text-muted">@Loc["panel_tokenizer.status_not_loaded"]</span>
-			}
-		</div>
-	</div>
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-5">
+                        <label class="su-label">@Loc["tokenizer_config.name"]</label>
+                        <input class="su-input" @bind="profile.Name" />
+                        <p class="cfg-field-hint">@Loc["tokenizer_config.name_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-3">
+                        <label class="su-label">@Loc["tokenizer_config.id"]</label>
+                        <div class="cfg-readonly-row">
+                            <code title="@profile.Id">@profile.Id</code>
+                        </div>
+                        <p class="cfg-field-hint">@Loc["tokenizer_config.id_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-4">
+                        <label class="su-label">@Loc["tokenizer_config.active"]</label>
+                        <div class="cfg-active-row">
+                            @if (profile.Id == _activeId)
+                            {
+                                <span class="su-badge su-badge-success">
+                                    <i class="bi bi-check-circle-fill"></i> @Loc["api_config.active"]
+                                </span>
+                            }
+                            else
+                            {
+                                <button type="button" class="su-btn su-btn-secondary su-btn-sm"
+                                        @onclick="() => SetActive(profile)">
+                                    <i class="bi bi-check2-circle"></i> @Loc["api_config.set_active"]
+                                </button>
+                            }
+                        </div>
+                        <p class="cfg-field-hint">@Loc["tokenizer_config.active_hint"]</p>
+                    </div>
+                </div>
+            </section>
 
-	<hr class="su-divider" />
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-file-earmark-code"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["tokenizer_config.model_section"]</h3>
+                        <p>@Loc["tokenizer_config.model_section_desc"]</p>
+                    </div>
+                </div>
 
-	<div class="su-form-group">
-		<label class="su-label">@Loc["panel_tokenizer.test_label"]</label>
-		<textarea class="su-input su-textarea" rows="4" @bind="_testInput"
-				  placeholder="@Loc["panel_tokenizer.test_placeholder"]"
-				  disabled="@(_tokenizer == null)"></textarea>
-	</div>
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-12">
+                        <label class="su-label">@Loc["tokenizer_config.model"]</label>
+                        <input class="su-input" type="text" @bind="profile.ModelPath"
+                               placeholder="@Loc["api_config.tokenizer_model_placeholder"]" />
+                        <p class="cfg-field-hint">@Loc["tokenizer_config.model_hint"]</p>
+                    </div>
+                </div>
 
-	<div class="su-flex su-gap-2">
-		<button class="su-btn su-btn-primary" @onclick="EncodeText"
-				disabled="@(_tokenizer == null || string.IsNullOrWhiteSpace(_testInput))">
-			@Loc["panel_tokenizer.encode"]
-		</button>
-		<button class="su-btn su-btn-secondary" @onclick="ClearTest"
-				disabled="@(_tokenizer == null && string.IsNullOrWhiteSpace(_testInput))">
-			@Loc["panel_tokenizer.clear"]
-		</button>
-	</div>
+                @if (_isLoading)
+                {
+                    <div class="cfg-note">
+                        <i class="bi bi-hourglass-split"></i>
+                        <span>@Loc["panel_tokenizer.loading"]</span>
+                    </div>
+                }
+                else if (loadError != null)
+                {
+                    <div class="cfg-note is-danger">
+                        <i class="bi bi-exclamation-octagon-fill"></i>
+                        <span>@loadError</span>
+                    </div>
+                }
+                else if (loadedPath != null)
+                {
+                    <div class="cfg-note is-success">
+                        <i class="bi bi-check-circle-fill"></i>
+                        <span>@Loc.Format("tokenizer_config.loaded_path", loadedPath)</span>
+                    </div>
+                }
+                else
+                {
+                    <div class="cfg-note">
+                        <i class="bi bi-info-circle-fill"></i>
+                        <span>@Loc["tokenizer_config.load_hint"]</span>
+                    </div>
+                }
+            </section>
 
-	@if (_encodeResult != null)
-	{
-		<div class="su-form-group">
-			<label class="su-label">@Loc["panel_tokenizer.token_count"]</label>
-			<div class="su-badge su-badge-info">@_encodeResult.TokenCount</div>
-		</div>
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-braces"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["tokenizer_config.test_section"]</h3>
+                        <p>@Loc["tokenizer_config.test_section_desc"]</p>
+                    </div>
+                </div>
 
-		<div class="su-form-group">
-			<label class="su-label">@Loc["panel_tokenizer.token_ids"]</label>
-			<code class="su-code-block">@string.Join(", ", _encodeResult.Ids)</code>
-		</div>
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-12">
+                        <label class="su-label">@Loc["panel_tokenizer.test_label"]</label>
+                        <textarea class="su-input su-textarea" rows="4" @bind="_testInput"
+                                  @bind:event="oninput" @bind:after="OnTestInputChanged"
+                                  placeholder="@Loc["panel_tokenizer.test_placeholder"]"
+                                  disabled="@(activeTokenizer == null)"></textarea>
+                    </div>
+                </div>
 
-		<div class="su-form-group">
-			<label class="su-label">@Loc["panel_tokenizer.tokens"]</label>
-			<div class="su-flex su-flex-wrap su-gap-1">
-				@foreach (var (token, id) in _encodeResult.TokenPairs)
-				{
-					<span class="su-token-tag" title="ID: @id">@token</span>
-				}
-			</div>
-		</div>
-	}
-</div>
+                <div class="su-flex su-gap-2">
+                    <button class="su-btn su-btn-primary" @onclick="EncodeText"
+                            disabled="@(activeTokenizer == null || string.IsNullOrWhiteSpace(_testInput))">
+                        @Loc["panel_tokenizer.encode"]
+                    </button>
+                    <button class="su-btn su-btn-secondary" @onclick="ClearTest"
+                            disabled="@(activeTokenizer == null && string.IsNullOrWhiteSpace(_testInput))">
+                        @Loc["panel_tokenizer.clear"]
+                    </button>
+                </div>
 
+                @if (_encodeErrorMessage != null)
+                {
+                    <div class="cfg-note is-danger">
+                        <i class="bi bi-exclamation-octagon-fill"></i>
+                        <span>@_encodeErrorMessage</span>
+                    </div>
+                }
 
+                @if (_encodeResult is { } result)
+                {
+                    <div class="cfg-grid">
+                        <div class="cfg-field cfg-span-3">
+                            <label class="su-label">@Loc["panel_tokenizer.token_count"]</label>
+                            <div class="su-badge su-badge-info">@result.TokenCount</div>
+                        </div>
+                        <div class="cfg-field cfg-span-12">
+                            <label class="su-label">@Loc["panel_tokenizer.token_ids"]</label>
+                            <code class="su-code-block">@string.Join(", ", result.Ids)</code>
+                        </div>
+                        <div class="cfg-field cfg-span-12">
+                            <label class="su-label">@Loc["panel_tokenizer.tokens"]</label>
+                            <div class="su-flex su-flex-wrap su-gap-1">
+                                @foreach (var item in result.Tokens)
+                                {
+                                    <span class="su-token-tag" title="ID: @item.Id">@item.Token</span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </section>
+
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-palette"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["tokenizer_viz.title"]</h3>
+                        <p>@Loc["tokenizer_viz.desc"]</p>
+                    </div>
+                </div>
+
+                @if (_encodeResult is not { } viz)
+                {
+                    <div class="cfg-note">
+                        <i class="bi bi-info-circle-fill"></i>
+                        <span>@Loc["tokenizer_viz.empty_hint"]</span>
+                    </div>
+                }
+                else
+                {
+                    <div class="cfg-grid">
+                        <div class="cfg-field cfg-span-12">
+                            <label class="su-label">@Loc["tokenizer_viz.source"]</label>
+                            <div class="tz-source">
+                                @foreach (var segment in viz.Visualization.Segments)
+                                {
+                                    if (segment.TokenIndex is int tokenIndex)
+                                    {
+                                        var token = viz.Tokens[tokenIndex];
+                                        <span class="tz-source-token tz-tone-@(tokenIndex % 6) @(token.IsSpecial ? "is-special" : "") @(_selectedTokenIndex == tokenIndex ? "is-selected" : "")"
+                                              title="@($"{token.Token} · ID {token.Id} · [{token.Start}, {token.End})")"
+                                              @onclick="() => SelectToken(tokenIndex)">@segment.Text</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@segment.Text</span>
+                                    }
+                                }
+                            </div>
+                            @if (viz.Visualization.HasZeroWidthTokens)
+                            {
+                                <p class="cfg-field-hint">@Loc["tokenizer_viz.zero_width_hint"]</p>
+                            }
+                        </div>
+
+                        <div class="cfg-field cfg-span-12">
+                            <label class="su-label">@Loc["tokenizer_viz.tokens"]</label>
+                            <div class="tz-token-list">
+                                @foreach (var item in viz.Tokens)
+                                {
+                                    <button type="button"
+                                            class="tz-token-item @(item.IsSpecial ? "is-special" : "") @(_selectedTokenIndex == item.Index ? "is-selected" : "")"
+                                            aria-pressed="@(_selectedTokenIndex == item.Index ? "true" : "false")"
+                                            title="@($"{item.Token} · ID {item.Id} · [{item.Start}, {item.End})")"
+                                            @onclick="() => SelectToken(item.Index)">
+                                        <span class="tz-token-index">#@(item.Index + 1)</span>
+                                        <span class="tz-token-text">@item.Token</span>
+                                        <span class="tz-token-meta">ID @item.Id</span>
+                                        <span class="tz-token-meta">@($"{item.Start}–{item.End}")</span>
+                                        @if (item.IsSpecial)
+                                        {
+                                            <span class="su-badge su-badge-secondary">@Loc["tokenizer_viz.special"]</span>
+                                        }
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="cfg-section-subhead">
+                        <strong>@Loc["tokenizer_viz.decode_title"]</strong>
+                    </div>
+
+                    <div class="cfg-grid">
+                        <div class="cfg-field cfg-span-12">
+                            <label class="cfg-toggle">
+                                <input type="checkbox" @bind="_skipSpecialTokens" @bind:after="ClearDecodeOutput" />
+                                <span>@Loc["tokenizer_viz.skip_special"]</span>
+                            </label>
+                            <p class="cfg-field-hint">@Loc["tokenizer_viz.skip_special_hint"]</p>
+                        </div>
+                    </div>
+
+                    <div class="su-flex su-gap-2 su-flex-wrap">
+                        <button type="button" class="su-btn su-btn-primary"
+                                disabled="@(activeTokenizer == null || viz.Ids.Count == 0)"
+                                @onclick="DecodeAll">
+                            @Loc["tokenizer_viz.decode_all"]
+                        </button>
+                        <button type="button" class="su-btn su-btn-secondary"
+                                disabled="@(activeTokenizer == null || _selectedTokenIndex == null)"
+                                @onclick="DecodeSelected">
+                            @Loc["tokenizer_viz.decode_selected"]
+                        </button>
+                    </div>
+
+                    @if (_decodeErrorMessage != null)
+                    {
+                        <div class="cfg-note is-danger">
+                            <i class="bi bi-exclamation-octagon-fill"></i>
+                            <span>@_decodeErrorMessage</span>
+                        </div>
+                    }
+                    else if (_decodeResult != null)
+                    {
+                        <div class="cfg-field">
+                            <label class="su-label">@Loc["tokenizer_viz.decode_result"]</label>
+                            <code class="su-code-block tz-decoded">@(string.IsNullOrEmpty(_decodeResult) ? Loc["tokenizer_viz.decode_empty"] : _decodeResult)</code>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="cfg-field-hint">@Loc["tokenizer_viz.decode_hint"]</p>
+                    }
+                }
+            </section>
+        }
+    </Body>
+
+    <EmptyState>
+        <div class="cfg-empty">
+            <span class="cfg-empty-icon"><i class="bi bi-braces"></i></span>
+            <h2>@Loc["tokenizer_config.empty_title"]</h2>
+            <p>@Loc["tokenizer_config.empty_desc"]</p>
+            <button type="button" class="su-btn su-btn-primary" @onclick="CreateProfile">
+                <i class="bi bi-plus-lg"></i> @Loc["tokenizer_config.add"]
+            </button>
+        </div>
+    </EmptyState>
+</ConfigShell>
 
 @code {
-	string? Model
-	{
-		get;
-		set
-		{
-			if (field == value)
-				return;
-			if (value == null)
-				return;
-			field = value;
-			Save();
-		}
-	}
+    private List<TokenizerProfile> _profiles = [];
+    private string? _selectedId;
+    private string? _activeId;
+    private string? _loadError;
+    private string? _savedSnapshot;
 
-	bool Initialized
-	{
-		get;
-		set;
-	}
+    private string _statusText = string.Empty;
+    private string _statusKind = "info";
 
-	Tokenizers.HuggingFace.Tokenizer.Tokenizer? _tokenizer;
-	bool _isLoading;
-	string? _statusMessage;
-	bool _isError;
-	bool _disposed;
-	string _testInput = string.Empty;
-	EncodeResult? _encodeResult;
+    private Tokenizers.HuggingFace.Tokenizer.Tokenizer? _tokenizer;
+    private string? _tokenizerProfileId;
+    private string? _tokenizerFilePath;
+    private bool _isLoading;
+    private int _loadVersion;
+    private string? _loadErrorText;
+    private string? _loadErrorProfileId;
+    private string? _loadErrorRawPath;
 
-	void Save()
-	{
-		if (!Initialized)
-			return;
-		KVData.Write("Tokenize", "local_vocab_path", Model ?? string.Empty);
-	}
+    private string _testInput = string.Empty;
+    private EncodeResult? _encodeResult;
+    private string? _encodeErrorMessage;
+    private bool _skipSpecialTokens = true;
+    private string? _decodeResult;
+    private string? _decodeErrorMessage;
+    private int? _selectedTokenIndex;
+    private bool _disposed;
 
-	protected override void OnInitialized()
-	{
-		Model = KVData.Read("Tokenize", "local_vocab_path") ?? string.Empty;
+    private static readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        WriteIndented = false
+    };
 
-		if (!string.IsNullOrWhiteSpace(Model))
-		{
-			_ = LoadTokenizerAsync();
-		}
+    private TokenizerProfile? Current =>
+        _profiles.FirstOrDefault(p => string.Equals(p.Id, _selectedId, StringComparison.Ordinal));
 
-		Initialized = true;
-	}
+    private bool IsDirty => _loadError == null && Snapshot() != _savedSnapshot;
 
-	async Task LoadTokenizer()
-	{
-		await LoadTokenizerAsync();
-	}
+    /// <summary>只有已加载的文件仍然对应当前配置的当前草稿路径时才允许编码测试。</summary>
+    private Tokenizers.HuggingFace.Tokenizer.Tokenizer? ActiveTokenizer =>
+        IsLoadedForCurrent ? _tokenizer : null;
 
-	async Task LoadTokenizerAsync()
-	{
-		if (string.IsNullOrWhiteSpace(Model))
-		{
-			_statusMessage = Loc["panel_tokenizer.msg_path_empty"];
-			_isError = true;
-			return;
-		}
+    private bool IsLoadedForCurrent
+    {
+        get
+        {
+            if (_tokenizer is null || Current is not { } profile)
+                return false;
 
-		if (_isLoading)
-			return;
+            if (!string.Equals(_tokenizerProfileId, profile.Id, StringComparison.Ordinal))
+                return false;
 
-		_isLoading = true;
-		_statusMessage = null;
-		_isError = false;
-		_tokenizer = null;
+            return TokenizerAccess.TryResolvePath(profile.ModelPath, out var resolvedPath, out _)
+                   && string.Equals(resolvedPath, _tokenizerFilePath, StringComparison.Ordinal);
+        }
+    }
 
-		try
-		{
-			var path = Model;
-			if (!Path.IsPathRooted(path))
-			{
-				path = Path.GetFullPath(Path.Combine(
-					AppContext.BaseDirectory, path));
-			}
+    protected override void OnInitialized()
+    {
+        Reload();
 
-			if (!File.Exists(path))
-			{
-				_statusMessage = Loc["panel_tokenizer.msg_file_not_found"];
-				_isError = true;
-				return;
-			}
+        if (Current is { } profile && !string.IsNullOrWhiteSpace(profile.ModelPath))
+            _ = LoadTokenizerAsync();
+    }
 
-			_tokenizer = await Task.Run(() =>
-				Tokenizers.HuggingFace.Tokenizer.Tokenizer.FromFile(path));
+    private void Reload()
+    {
+        ResetPreview();
 
-			_statusMessage = Loc["panel_tokenizer.msg_load_success"];
-			_isError = false;
-		}
-		catch (Exception ex)
-		{
-			_statusMessage = string.Format(Loc["panel_tokenizer.msg_load_failed"], ex.Message);
-			_isError = true;
-			_tokenizer = null;
-		}
-		finally
-		{
-			_isLoading = false;
-			if (!_disposed)
-				StateHasChanged();
-		}
-	}
+        _profiles = TokenizerProfileStore.EnsureMigrated(KVData, out var loadError);
+        if (loadError is not null)
+        {
+            _profiles = [];
+            _selectedId = null;
+            _activeId = null;
+            _savedSnapshot = null;
+            _loadError = Loc.Format("tokenizer_config.load_error", loadError);
+            Logger.LogError("Tokenizer 配置加载失败：{Error}", loadError);
+            return;
+        }
 
-	void EncodeText()
-	{
-		if (_tokenizer == null || string.IsNullOrWhiteSpace(_testInput))
-			return;
+        _loadError = null;
+        _activeId = TokenizerProfileStore.GetActiveId(KVData) ?? string.Empty;
 
-		try
-		{
-			var encoded = _tokenizer.Encode(_testInput, true,
-				includeTokens: true,
-				includeTypeIds: false,
-				includeWords: false,
-				includeOffsets: false,
-				includeSpecialTokensMask: false,
-				includeAttentionMask: false,
-				includeOverflowing: false).FirstOrDefault();
+        if (_profiles.Count == 0)
+        {
+            _activeId = string.Empty;
+            _selectedId = null;
+            _savedSnapshot = Snapshot();
+            return;
+        }
 
-			if (encoded?.Ids == null || encoded.Ids.Count == 0)
-			{
-				_encodeResult = new EncodeResult(0, [], []);
-				return;
-			}
+        if (string.IsNullOrWhiteSpace(_activeId) || _profiles.All(p => p.Id != _activeId))
+        {
+            var fallback = _profiles[0].Id;
+            Logger.LogWarning("Tokenizer 配置的当前项 {ActiveId} 不存在，回退到 {FallbackId}", _activeId, fallback);
+            _activeId = fallback;
+        }
 
-			var ids = encoded.Ids.Select(x => (int)x).ToList();
-			var tokens = encoded.Tokens?.ToList() ?? [];
-			var tokenPairs = ids.Select((id, idx) => (
-				Token: idx < tokens.Count ? tokens[idx] ?? $"<id:{id}>" : $"<id:{id}>",
-				Id: id
-			)).ToList();
+        _selectedId = _activeId;
+        _savedSnapshot = Snapshot();
+    }
 
-			_encodeResult = new EncodeResult(ids.Count, ids, tokenPairs);
-		}
-		catch (Exception ex)
-		{
-			_statusMessage = string.Format(Loc["panel_tokenizer.msg_encode_failed"], ex.Message);
-			_isError = true;
-		}
-	}
+    private string Snapshot() =>
+        JsonSerializer.Serialize(_profiles, _jsonOptions) + "\nactive=" + (_activeId ?? string.Empty);
 
-	void ClearTest()
-	{
-		_testInput = string.Empty;
-		_encodeResult = null;
-	}
+    private async Task SaveProfiles()
+    {
+        if (_loadError is not null) return;
 
-	public void Dispose()
-	{
-		_disposed = true;
-		_tokenizer?.Dispose();
-	}
+        var validationError = TokenizerProfileStore.Validate(_profiles);
+        if (validationError is not null)
+        {
+            SetStatus(Loc.Format("tokenizer_config.save_invalid", validationError), "error");
+            return;
+        }
 
-	record EncodeResult(int TokenCount, List<int> Ids, List<(string Token, int Id)> TokenPairs);
+        try
+        {
+            TokenizerProfileStore.Save(KVData, _profiles);
+            TokenizerProfileStore.SetActive(KVData, _activeId ?? string.Empty);
+            _savedSnapshot = Snapshot();
+            SetStatus(Loc["config_ui.toast_saved"], "success");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "保存 Tokenizer 配置失败");
+            SetStatus(Loc.Format("config_ui.save_failed", ex.Message), "error");
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private async Task CreateProfile()
+    {
+        if (_loadError is not null) return;
+
+        var profile = new TokenizerProfile
+        {
+            Id = NewProfileId(),
+            Name = NextName(Loc["config_ui.new"])
+        };
+
+        _profiles.Add(profile);
+        _selectedId = profile.Id;
+        if (string.IsNullOrEmpty(_activeId)) _activeId = profile.Id;
+        ResetPreview();
+
+        SetStatus(Loc.Format("config_ui.created", DisplayName(profile)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task CloneProfile()
+    {
+        if (Current is not { } source || _loadError is not null) return;
+
+        var copy = source.Clone();
+        copy.Id = NewProfileId();
+        copy.Name = NextName($"{DisplayName(source)} {Loc["config_ui.copy_suffix"]}");
+
+        var index = _profiles.IndexOf(source);
+        _profiles.Insert(index + 1, copy);
+        _selectedId = copy.Id;
+        ResetPreview();
+
+        SetStatus(Loc.Format("config_ui.cloned", DisplayName(copy)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task RenameProfile(string name)
+    {
+        if (Current is not { } profile) return;
+
+        profile.Name = name;
+        SetStatus(Loc.Format("config_ui.renamed", DisplayName(profile)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task DeleteProfile()
+    {
+        if (Current is not { } profile) return;
+
+        var index = _profiles.IndexOf(profile);
+        _profiles.Remove(profile);
+
+        if (_activeId == profile.Id)
+            _activeId = _profiles.FirstOrDefault()?.Id;
+
+        _selectedId = _profiles.Count == 0
+            ? null
+            : _profiles[Math.Min(index, _profiles.Count - 1)].Id;
+
+        ResetPreview();
+        SetStatus(Loc.Format("config_ui.deleted_pending", DisplayName(profile)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task TogglePin(TokenizerProfile profile)
+    {
+        profile.Pinned = !profile.Pinned;
+        SetStatus(
+            Loc.Format(profile.Pinned ? "config_ui.pinned" : "config_ui.unpinned", DisplayName(profile)),
+            "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task SelectProfile(string id)
+    {
+        _selectedId = id;
+        ResetPreview();
+        await Task.CompletedTask;
+    }
+
+    private async Task SetActive(TokenizerProfile profile)
+    {
+        _activeId = profile.Id;
+        SetStatus(Loc.Format("tokenizer_config.active_set", DisplayName(profile)), "info");
+        await Task.CompletedTask;
+    }
+
+    private async Task LoadTokenizer()
+    {
+        await LoadTokenizerAsync();
+    }
+
+    private async Task LoadTokenizerAsync()
+    {
+        if (Current is not { } profile || _isLoading)
+            return;
+
+        var requestVersion = ++_loadVersion;
+        var profileId = profile.Id;
+        var rawPath = profile.ModelPath;
+
+        _isLoading = true;
+        _loadErrorText = null;
+        _loadErrorProfileId = null;
+        _loadErrorRawPath = null;
+        _encodeResult = null;
+        _encodeErrorMessage = null;
+        _tokenizer?.Dispose();
+        _tokenizer = null;
+        _tokenizerProfileId = null;
+        _tokenizerFilePath = null;
+        StateHasChanged();
+
+        Tokenizers.HuggingFace.Tokenizer.Tokenizer? loaded = null;
+        string? resolvedPath = null;
+        string? errorMessage = null;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                errorMessage = Loc["panel_tokenizer.msg_path_empty"];
+            }
+            else if (!TokenizerAccess.TryResolvePath(rawPath, out var path, out var resolveError))
+            {
+                errorMessage = string.Format(Loc["panel_tokenizer.msg_load_failed"], resolveError);
+            }
+            else if (!File.Exists(path))
+            {
+                errorMessage = Loc["panel_tokenizer.msg_file_not_found"];
+            }
+            else
+            {
+                loaded = await Task.Run(() =>
+                    Tokenizers.HuggingFace.Tokenizer.Tokenizer.FromFile(path));
+                resolvedPath = path;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "加载 Tokenizer 配置 {ProfileId} 的模型文件失败", profileId);
+            errorMessage = string.Format(Loc["panel_tokenizer.msg_load_failed"], ex.Message);
+            loaded?.Dispose();
+            loaded = null;
+            resolvedPath = null;
+        }
+
+        if (_disposed || requestVersion != _loadVersion)
+        {
+            loaded?.Dispose();
+            return;
+        }
+
+        _isLoading = false;
+
+        if (Current is not { } current
+            || !string.Equals(current.Id, profileId, StringComparison.Ordinal)
+            || !string.Equals(current.ModelPath, rawPath, StringComparison.Ordinal))
+        {
+            loaded?.Dispose();
+            StateHasChanged();
+            return;
+        }
+
+        _tokenizer = loaded;
+        _tokenizerProfileId = loaded is null ? null : profileId;
+        _tokenizerFilePath = loaded is null ? null : resolvedPath;
+
+        if (errorMessage is not null)
+        {
+            _loadErrorText = errorMessage;
+            _loadErrorProfileId = profileId;
+            _loadErrorRawPath = rawPath;
+        }
+
+        StateHasChanged();
+    }
+
+    private void EncodeText()
+    {
+        var tokenizer = ActiveTokenizer;
+        if (tokenizer == null || string.IsNullOrWhiteSpace(_testInput))
+            return;
+
+        var input = _testInput;
+        _encodeErrorMessage = null;
+        _encodeResult = null;
+        ResetDecodeState();
+
+        try
+        {
+            var encoded = tokenizer.Encode(input, true,
+                includeTokens: true,
+                includeTypeIds: false,
+                includeWords: true,
+                includeOffsets: true,
+                includeSpecialTokensMask: true,
+                includeAttentionMask: false,
+                includeOverflowing: false).FirstOrDefault();
+
+            if (encoded?.Ids == null || encoded.Ids.Count == 0)
+            {
+                _encodeResult = new EncodeResult([], [], TokenVisualization.Empty);
+                return;
+            }
+
+            var ids = encoded.Ids.ToList();
+            var rawTokens = encoded.Tokens?.ToList() ?? [];
+            var offsets = encoded.Offsets?.ToList() ?? [];
+            var specialMask = encoded.SpecialTokensMask?.ToList() ?? [];
+            var words = encoded.Words?.ToList() ?? [];
+
+            var tokens = new List<TokenViewItem>(ids.Count);
+            for (var idx = 0; idx < ids.Count; idx++)
+            {
+                var id = ids[idx];
+                var token = idx < rawTokens.Count && !string.IsNullOrEmpty(rawTokens[idx])
+                    ? rawTokens[idx]
+                    : $"<id:{id}>";
+
+                var start = 0;
+                var end = 0;
+                if (idx < offsets.Count)
+                {
+                    start = ClampOffset(offsets[idx].Start, input.Length);
+                    end = ClampOffset(offsets[idx].End, input.Length);
+                }
+
+                var isSpecial = idx < specialMask.Count && specialMask[idx] != 0;
+                uint? wordIndex = idx < words.Count ? words[idx] : null;
+
+                tokens.Add(new TokenViewItem(idx, id, token, start, end, isSpecial, wordIndex));
+            }
+
+            var visualization = TokenizerVisualization.Build(input, tokens);
+            _encodeResult = new EncodeResult(ids, tokens, visualization);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Tokenizer 编码测试失败");
+            _encodeErrorMessage = string.Format(Loc["panel_tokenizer.msg_encode_failed"], ex.Message);
+        }
+    }
+
+    private static int ClampOffset(ulong value, int length) =>
+        value >= (ulong)length ? length : (int)value;
+
+    private void ClearTest()
+    {
+        _testInput = string.Empty;
+        _encodeResult = null;
+        _encodeErrorMessage = null;
+        ResetDecodeState();
+    }
+
+    private void OnTestInputChanged()
+    {
+        _encodeResult = null;
+        _encodeErrorMessage = null;
+        ResetDecodeState();
+    }
+
+    private void SelectToken(int index)
+    {
+        if (_encodeResult is not { } result || index < 0 || index >= result.Tokens.Count)
+            return;
+
+        _selectedTokenIndex = _selectedTokenIndex == index ? null : index;
+        ClearDecodeOutput();
+    }
+
+    private void ClearDecodeOutput()
+    {
+        _decodeResult = null;
+        _decodeErrorMessage = null;
+    }
+
+    private void ResetDecodeState()
+    {
+        _selectedTokenIndex = null;
+        _decodeResult = null;
+        _decodeErrorMessage = null;
+    }
+
+    private void DecodeAll()
+    {
+        if (_encodeResult is not { } result)
+            return;
+
+        DecodeTokens(result.Ids);
+    }
+
+    private void DecodeSelected()
+    {
+        if (_encodeResult is not { } result
+            || _selectedTokenIndex is not int index
+            || index < 0
+            || index >= result.Tokens.Count)
+        {
+            return;
+        }
+
+        DecodeTokens([result.Tokens[index].Id]);
+    }
+
+    private void DecodeTokens(IEnumerable<uint> ids)
+    {
+        var tokenizer = ActiveTokenizer;
+        if (tokenizer is null)
+            return;
+
+        ClearDecodeOutput();
+
+        try
+        {
+            _decodeResult = tokenizer.Decode(ids, _skipSpecialTokens);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Tokenizer 解码测试失败");
+            _decodeErrorMessage = string.Format(Loc["panel_tokenizer.msg_decode_failed"], ex.Message);
+        }
+    }
+
+    /// <summary>停止跟踪当前预览；进行中的加载完成时会看到版本变化并自行释放结果。</summary>
+    private void ResetPreview()
+    {
+        _loadVersion++;
+        _isLoading = false;
+        _tokenizer?.Dispose();
+        _tokenizer = null;
+        _tokenizerProfileId = null;
+        _tokenizerFilePath = null;
+        _loadErrorText = null;
+        _loadErrorProfileId = null;
+        _loadErrorRawPath = null;
+        _encodeResult = null;
+        _encodeErrorMessage = null;
+        ResetDecodeState();
+    }
+
+    private string NewProfileId()
+    {
+        string id;
+        do
+        {
+            id = TokenizerProfileStore.NewId();
+        } while (_profiles.Any(p => string.Equals(p.Id, id, StringComparison.Ordinal)));
+
+        return id;
+    }
+
+    private string TypeLabel(TokenizerProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.ModelPath))
+            return string.Empty;
+
+        try
+        {
+            return Path.GetFileName(profile.ModelPath);
+        }
+        catch (ArgumentException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private void SetStatus(string message, string kind)
+    {
+        _statusText = message;
+        _statusKind = kind;
+    }
+
+    private string DisplayName(TokenizerProfile profile) =>
+        string.IsNullOrWhiteSpace(profile.Name) ? Loc["config_ui.untitled"] : profile.Name;
+
+    private string NextName(string baseName)
+    {
+        var name = string.IsNullOrWhiteSpace(baseName) ? Loc["config_ui.new"] : baseName.Trim();
+        var candidate = name;
+        var suffix = 2;
+
+        while (_profiles.Any(p => string.Equals(p.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+            candidate = $"{name} ({suffix++})";
+
+        return candidate;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _loadVersion++;
+        _tokenizer?.Dispose();
+        _tokenizer = null;
+    }
+
+    private sealed record EncodeResult(
+        List<uint> Ids,
+        List<TokenViewItem> Tokens,
+        TokenVisualization Visualization)
+    {
+        public int TokenCount => Ids.Count;
+    }
 }

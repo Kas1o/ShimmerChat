@@ -159,9 +159,12 @@ PostChat.Remove(env, target);
 
 - Usage 节点只识别 OpenAI Chat Completion 的 `usage.total_tokens`；生成元信息缺失、找不到
   `usage`/`total_tokens` 或字段格式非法都会显式失败，不会因此写入 SharedState。
-- Tokenizer 节点读取 Tokenizer 配置面板保存的 `Tokenize/local_vocab_path`，统计 `PreFragments`
-  的正文/thinking/工具调用文本与本轮响应文本之和。未配置、文件缺失、加载或编码失败都显式失败。
-  结果不包含角色标记、工具定义和图像等协议开销，属于本地估算。
+- Tokenizer 节点读取「Tokenizer 配置」面板保存的多配置列表（`Tokenize/profiles` 与 `Tokenize/active`），
+  统计 `PreFragments` 的正文/thinking/工具调用文本与本轮响应文本之和。节点的 `TokenizerProfileId`
+  留空时跟随当前激活配置，指定后固定使用该配置；指定不存在的配置不会回退到当前配置。
+  旧版单路径 `Tokenize/local_vocab_path` 会在首次读取时迁移为 id 为 `default` 的配置并设为当前，
+  因此旧预设无需修改即可继续运行。没有任何配置、配置存储损坏、所选配置路径为空、文件缺失、
+  加载或编码失败都显式失败。结果不包含角色标记、工具定义和图像等协议开销，属于本地估算。
 - 两个节点都要求 SharedState 键非空，失败路径不覆盖已有键值。
 
 `PostFallbackExecuteNode` 与 Pre 管线的 `FallbackExecuteNode` 语义一致：按顺序执行回退列表，

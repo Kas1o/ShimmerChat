@@ -33,6 +33,7 @@
 | API 设置 | `panel.api_settings` | `ApiConfig` | 参考实现 |
 | 文生图 | `panel.image_generation` | `ImageGenerationProfile` | |
 | Embedding API 配置 | `panel.embedding_api_config` | `EmbeddingProfile` | 「当前使用」独立于收藏 |
+| Tokenizer 配置 | `panel.tokenizer_api` | `TokenizerProfile` | 「当前使用」独立于收藏；节点可指定配置或跟随当前配置；测试区支持原文高亮、Token 详情与解码 |
 | DynPrompt | `panel.dyn_prompt` | 规则集 / 规则 | 集合 + 词条两级 |
 | 子智能体 | `panel.sub_agent_config` | 子代理配置 | 保留会话入口与插件面板 |
 | 工具管理 | `panel.tool_manager` | 工具预设 | |
@@ -219,6 +220,7 @@
 | API 设置 | `ApiSettings/apiSetting` + `selectedAPIGuid` | `ApiConfig.Pinned` | 旧数据缺失按 `false` |
 | 决策模型 | `DecisionApiSettings/configs` | `DecisionApiConfig.Pinned` | 与聊天 API 分开存储；缺少配置时节点显式失败 |
 | Embedding | `EmbeddingAPI/profiles` + `active` | `EmbeddingProfile.Pinned` | 「当前使用」仍由 `active` 独立表示 |
+| Tokenizer | `Tokenize/profiles` + `active` | `TokenizerProfile.Pinned` | 旧版单路径 `Tokenize/local_vocab_path` 首次读取时迁移为 id 为 `default` 的配置；`profiles` 键写入后（即使保存为空列表）不再触发旧数据迁移 |
 | 文生图 | `ImageGeneration/Config` | `ImageGenerationProfile.Pinned` | 配置结构版本不变，仅新增字段 |
 | DynPrompt | `DynPrompt/DynPromptSets` | `DynPromptSet.Pinned` | 旧集合缺失 `Id` 时在读取阶段生成并记录警告 |
 | 子智能体 | `SubAgent/configs` | `SubAgentConfig.Pinned` | 保留 `Guid` 作为稳定标识 |

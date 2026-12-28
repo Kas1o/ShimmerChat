@@ -103,7 +103,7 @@ Compact 系统把很长的聊天历史压缩成一段摘要，后续生成只发
 规则：
 
 - `上下文长度（Usage）` 只识别 OpenAI Chat Completion 的 `usage.total_tokens`。响应没有生成元信息、没有 `usage`、缺少 `total_tokens` 或字段类型非法时直接失败（`DATA_MISSING` / `PARSE_ERROR`），不会写入 SharedState。
-- `上下文长度（Tokenizer）` 读取 Tokenizer 配置面板保存的 `Tokenize/local_vocab_path`。未配置、文件不存在、加载失败或编码失败都会显式失败。它统计片段与本轮响应的正文、thinking 和工具调用文本，**不包含**角色标记、工具定义、图像等协议开销，因此只是估算值，不等同于 provider 计费 token。
+- `上下文长度（Tokenizer）` 读取「Tokenizer 配置」面板保存的多配置列表：节点可在「Tokenizer 配置」属性里指定一份配置，留空则跟随面板中当前使用的配置。旧版单路径 `Tokenize/local_vocab_path` 会在首次读取时自动迁移为 `default` 配置并设为当前。没有任何配置、所选配置路径为空、文件不存在、加载失败或编码失败都会显式失败。它统计片段与本轮响应的正文、thinking 和工具调用文本，**不包含**角色标记、工具定义、图像等协议开销，因此只是估算值，不等同于 provider 计费 token。
 - 两个节点都要求 SharedState 键非空。SharedState 由 Pre 管线与后生成管线跨轮共用，因此后生成写入的值可以被后续节点、后续轮次读取。
 - 推荐用 `后处理回退执行` 组合两者：先尝试 Usage，字段缺失时自动回退到 Tokenizer，只有所有分支都失败才终止本轮：
 

@@ -15,6 +15,16 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
         DescriptionKey = "node.post_context_length_tokenizer.desc")]
     public class PostContextLengthFromTokenizerNode : IPostGenerationNode
     {
+        /// <summary>
+        /// 指定使用的 Tokenizer 配置；留空表示跟随 Tokenizer 配置面板中当前使用的配置。
+        /// 值来自「Tokenizer 配置」面板中的配置 Id。
+        /// </summary>
+        [NodeProperty("prop.tokenizer_profile",
+            HintKey = "prop.tokenizer_profile.hint", Order = 0,
+            OptionsKey = "tokenizer_profiles", OptionsSearchable = true, ShowOptionDescription = true,
+            OptionsDefaultLabelKey = "prop.tokenizer_profile.default")]
+        public string TokenizerProfileId { get; set; } = string.Empty;
+
         [NodeProperty("prop.post_context_length_tokenizer.ss_key",
             HintKey = "prop.post_context_length_tokenizer.ss_key.hint", Order = 10)]
         public string SharedStateKey { get; set; } = "";
@@ -32,24 +42,11 @@ namespace ShimmerChatBuiltin.NodeBasic.PostGeneration
                     loc["node_err.context_length_ss_key_empty"]));
             }
 
-            var load = TokenizerAccess.Load(env.Persistent.KVData);
+            var load = TokenizerAccess.Load(env.Persistent.KVData, TokenizerProfileId);
             if (!load.Success)
             {
-                return Task.FromResult(load.Failure switch
-                {
-                    TokenizerLoadFailure.MissingConfig => PostNodeResult.Failure(
-                        NodeErrorCodes.ConfigNotFound,
-                        loc["node_err.context_length_tokenizer_not_configured"],
-                        load.Detail),
-                    TokenizerLoadFailure.FileNotFound => PostNodeResult.Failure(
-                        NodeErrorCodes.ConfigNotFound,
-                        loc.Format("node_err.context_length_tokenizer_file_missing", load.ResolvedPath ?? ""),
-                        load.Detail),
-                    _ => PostNodeResult.Failure(
-                        NodeErrorCodes.ServiceError,
-                        loc.Format("node_err.context_length_tokenizer_load_failed", load.Detail ?? ""),
-                        load.Detail)
-                });
+                var (code, message) = TokenizerAccess.DescribeFailure(load, loc);
+                return Task.FromResult(PostNodeResult.Failure(code, message, load.Detail));
             }
 
             var tokenizer = load.Tokenizer!;

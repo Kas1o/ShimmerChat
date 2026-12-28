@@ -1,6 +1,8 @@
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SharperLLM.Util;
 using ShimmerChatBuiltin.NodeBasic.PostGeneration;
+using ShimmerChatBuiltin.Tokenization;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
@@ -216,11 +218,22 @@ public class PostContextLengthFromTokenizerNodeTests : PostNodeTestBase
         }
     }
 
+    private void SetupProfiles(string? activeId, params TokenizerProfile[] profiles)
+    {
+        KvMock.Setup(k => k.Read("Tokenize", "profiles")).Returns(JsonConvert.SerializeObject(profiles));
+        KvMock.Setup(k => k.Read("Tokenize", "active")).Returns(activeId);
+    }
+
     [Fact]
     public async Task CountsContextFragmentsAndResponse()
     {
         using var tokenizerFile = new TempTokenizerFile();
-        KvMock.Setup(k => k.Read("Tokenize", "local_vocab_path")).Returns(tokenizerFile.Path);
+        SetupProfiles("default", new TokenizerProfile
+        {
+            Id = "default",
+            Name = "Default",
+            ModelPath = tokenizerFile.Path
+        });
         var fragments = new List<ContextSegment>
         {
             new()
@@ -246,6 +259,7 @@ public class PostContextLengthFromTokenizerNodeTests : PostNodeTestBase
     [Fact]
     public async Task MissingTokenizerConfig_Fails()
     {
+        KvMock.Setup(k => k.Read("Tokenize", "profiles")).Returns((string?)null);
         KvMock.Setup(k => k.Read("Tokenize", "local_vocab_path")).Returns((string?)null);
         var ctx = CreateContext(new ChatMessage { Content = "hi" });
         var node = new PostContextLengthFromTokenizerNode { SharedStateKey = "context_tokens" };
@@ -262,7 +276,7 @@ public class PostContextLengthFromTokenizerNodeTests : PostNodeTestBase
     {
         var missing = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(), "shimmer-missing-" + Guid.NewGuid().ToString("N") + ".json");
-        KvMock.Setup(k => k.Read("Tokenize", "local_vocab_path")).Returns(missing);
+        SetupProfiles("default", new TokenizerProfile { Id = "default", Name = "Default", ModelPath = missing });
         var ctx = CreateContext(new ChatMessage { Content = "hi" });
         var node = new PostContextLengthFromTokenizerNode { SharedStateKey = "context_tokens" };
 
@@ -277,7 +291,12 @@ public class PostContextLengthFromTokenizerNodeTests : PostNodeTestBase
     public async Task Fallback_UsageMissing_UsesTokenizer()
     {
         using var tokenizerFile = new TempTokenizerFile();
-        KvMock.Setup(k => k.Read("Tokenize", "local_vocab_path")).Returns(tokenizerFile.Path);
+        SetupProfiles("default", new TokenizerProfile
+        {
+            Id = "default",
+            Name = "Default",
+            ModelPath = tokenizerFile.Path
+        });
         var fragments = new List<ContextSegment>
         {
             new()
@@ -302,6 +321,97 @@ public class PostContextLengthFromTokenizerNodeTests : PostNodeTestBase
 
         result.Success.Should().BeTrue();
         ctx.Env.SharedState["context_tokens"].Should().Be(2);
+    }
+
+    [Fact]
+    public async Task LegacySinglePath_IsMigratedAndStillWorks()
+    {
+        using var tokenizerFile = new TempTokenizerFile();
+        KvMock.Setup(k => k.Read("Tokenize", "profiles")).Returns((string?)null);
+        KvMock.Setup(k => k.Read("Tokenize", "local_vocab_path")).Returns(tokenizerFile.Path);
+        // Moq 不保存 Write 结果；模拟真实存储在迁移时同时写入的 active 值。
+        KvMock.Setup(k => k.Read("Tokenize", "active")).Returns("default");
+        var ctx = CreateContext(new ChatMessage { Content = "hello" });
+        var node = new PostContextLengthFromTokenizerNode { SharedStateKey = "context_tokens" };
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.SharedState["context_tokens"].Should().Be(1);
+        KvMock.Verify(k => k.Write("Tokenize", "profiles", It.Is<string>(s => s.Contains("default"))), Times.Once);
+        KvMock.Verify(k => k.Write("Tokenize", "active", "default"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExplicitProfile_OverridesUnavailableActiveProfile()
+    {
+        using var tokenizerFile = new TempTokenizerFile();
+        var missing = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "shimmer-missing-" + Guid.NewGuid().ToString("N") + ".json");
+        SetupProfiles("default",
+            new TokenizerProfile { Id = "default", Name = "Default", ModelPath = missing },
+            new TokenizerProfile { Id = "pinned", Name = "Pinned", ModelPath = tokenizerFile.Path });
+        var ctx = CreateContext(new ChatMessage { Content = "hello" });
+        var node = new PostContextLengthFromTokenizerNode
+        {
+            SharedStateKey = "context_tokens",
+            TokenizerProfileId = "pinned"
+        };
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.SharedState["context_tokens"].Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ExplicitProfileMissing_FailsWithoutFallingBackToActive()
+    {
+        using var tokenizerFile = new TempTokenizerFile();
+        SetupProfiles("default",
+            new TokenizerProfile { Id = "default", Name = "Default", ModelPath = tokenizerFile.Path });
+        var ctx = CreateContext(new ChatMessage { Content = "hello" });
+        var node = new PostContextLengthFromTokenizerNode
+        {
+            SharedStateKey = "context_tokens",
+            TokenizerProfileId = "missing"
+        };
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.ConfigNotFound);
+        ctx.Env.SharedState.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ActiveProfileMissing_Fails()
+    {
+        using var tokenizerFile = new TempTokenizerFile();
+        SetupProfiles("gone",
+            new TokenizerProfile { Id = "default", Name = "Default", ModelPath = tokenizerFile.Path });
+        var ctx = CreateContext(new ChatMessage { Content = "hello" });
+        var node = new PostContextLengthFromTokenizerNode { SharedStateKey = "context_tokens" };
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.ConfigNotFound);
+        ctx.Env.SharedState.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CorruptProfileStore_FailsExplicitly()
+    {
+        KvMock.Setup(k => k.Read("Tokenize", "profiles")).Returns("{ not a list");
+        var ctx = CreateContext(new ChatMessage { Content = "hello" });
+        var node = new PostContextLengthFromTokenizerNode { SharedStateKey = "context_tokens" };
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeFalse();
+        result.Code.Should().Be(NodeErrorCodes.DataMissing);
+        ctx.Env.SharedState.Should().BeEmpty();
     }
 }
 

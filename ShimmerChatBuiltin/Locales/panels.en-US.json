@@ -4,7 +4,7 @@
   "panel.embedding_api_config": "Embedding API Config",
   "panel.embedding_api_config.desc": "Configure the OpenAI style embedding API connection settings",
   "panel.tokenizer_api": "Tokenizer Config",
-  "panel.tokenizer_api.desc": "Configure the Tokenizer settings",
+  "panel.tokenizer_api.desc": "Manage multiple Tokenizer profiles and choose the active one; nodes can pick a profile or follow the active profile",
   "panel.dyn_prompt": "DynPrompt Editor",
   "panel.dyn_prompt.desc": "Manage and edit DynPrompt sets and prompts",
   "panel.example": "Example Panel",

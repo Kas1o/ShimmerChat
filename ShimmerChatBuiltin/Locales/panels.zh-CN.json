@@ -4,7 +4,7 @@
   "panel.embedding_api_config": "Embedding API 配置",
   "panel.embedding_api_config.desc": "配置 OpenAI 风格的 Embedding API 连接设置",
   "panel.tokenizer_api": "Tokenizer 配置",
-  "panel.tokenizer_api.desc": "配置 Tokenizer 设置",
+  "panel.tokenizer_api.desc": "管理多份 Tokenizer 配置并选择当前使用的一份，节点可按配置选择或跟随当前配置",
   "panel.dyn_prompt": "DynPrompt 编辑器",
   "panel.dyn_prompt.desc": "管理和编辑 DynPrompt 集合和提示词",
   "panel.example": "示例面板",

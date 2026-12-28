@@ -14,6 +14,16 @@ namespace ShimmerChatBuiltin.Fragments
     {
 
         /// <summary>
+        /// 指定使用的 Tokenizer 配置；留空表示跟随 Tokenizer 配置面板中当前使用的配置。
+        /// 值来自「Tokenizer 配置」面板中的配置 Id。
+        /// </summary>
+        [NodeProperty("prop.tokenizer_profile",
+            HintKey = "prop.tokenizer_profile.hint", Order = -1,
+            OptionsKey = "tokenizer_profiles", OptionsSearchable = true, ShowOptionDescription = true,
+            OptionsDefaultLabelKey = "prop.tokenizer_profile.default")]
+        public string TokenizerProfileId { get; set; } = string.Empty;
+
+        /// <summary>
         /// Token 预算，超过则从头部裁剪
         /// </summary>
         [NodeProperty("prop.fragment_trim.token_budget", HintKey = "prop.fragment_trim.token_budget.hint")]
@@ -93,30 +103,29 @@ namespace ShimmerChatBuiltin.Fragments
             bool hasFirstSystem, ContextSegment? firstSystem)
         {
             var kvData = context.Env.Persistent.KVData;
-            var load = TokenizerAccess.Load(kvData);
+            var loc = context.Env.Persistent.LocService;
+            var load = TokenizerAccess.Load(kvData, TokenizerProfileId);
             if (!load.Success)
             {
-                return load.Failure switch
-                {
-                    TokenizerLoadFailure.MissingConfig => NodeResult.Failure(
-                        NodeErrorCodes.ConfigNotFound,
-                        "FragmentTrim: Tokenizer 路径未配置，请在 Tokenizer 配置面板中设置 Model 路径。",
-                        load.Detail),
-                    TokenizerLoadFailure.FileNotFound => NodeResult.Failure(
-                        NodeErrorCodes.ConfigNotFound,
-                        $"FragmentTrim: Tokenizer 文件不存在: {load.ResolvedPath}",
-                        load.Detail),
-                    _ => NodeResult.Failure(
-                        NodeErrorCodes.ServiceError,
-                        $"FragmentTrim: Tokenizer 加载失败: {load.Detail}",
-                        load.Detail)
-                };
+                var (code, message) = TokenizerAccess.DescribeFailure(load, loc);
+                return NodeResult.Failure(code, message, load.Detail);
             }
 
             var tokenizer = load.Tokenizer!;
 
-            var tokenCounts = fragments.Select(s =>
-                TokenizerAccess.CountTokens(tokenizer, s.Message.Content)).ToList();
+            List<int> tokenCounts;
+            try
+            {
+                tokenCounts = fragments.Select(s =>
+                    TokenizerAccess.CountTokens(tokenizer, s.Message.Content)).ToList();
+            }
+            catch (Exception ex)
+            {
+                return NodeResult.Failure(
+                    NodeErrorCodes.ServiceError,
+                    loc.Format("node_err.tokenizer_encode_failed", ex.Message),
+                    ex.ToString());
+            }
 
             var totalTokens = 0;
             var removeIndices = new HashSet<int>();

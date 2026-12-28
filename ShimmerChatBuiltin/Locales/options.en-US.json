@@ -10,5 +10,6 @@
   "options.image_config.enabled": "Enabled",
   "options.image_config.disabled": "Not enabled",
   "options.image_config.custom": "Custom workflow",
-  "options.image_config.default": "Default workflow"
+  "options.image_config.default": "Default workflow",
+  "options.tokenizer.no_path": "No model path configured"
 }
