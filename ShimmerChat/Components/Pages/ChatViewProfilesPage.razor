@@ -1,0 +1,462 @@
+@page "/chatviews"
+@using ShimmerChatLib.ChatView
+@inject IChatViewRegistry Views
+@inject IChatViewProfileService Profiles
+@inject ILocService Loc
+@inject ILogger<ChatViewProfilesPage> Logger
+
+<PageTitle>@Loc["chatview_profile.title"]</PageTitle>
+
+<ConfigShell T="ChatViewProfile"
+             Items="_profiles"
+             SelectedId="@_selectedId"
+             IdSelector="@(p => p.Id)"
+             NameSelector="@(p => p.Name)"
+             TypeSelector="@(p => BaseViewLabel(p.BaseViewId))"
+             SearchSelector="@(p => p.BaseViewId)"
+             Title="@Loc["chatview_profile.title"]"
+             Description="@Loc["chatview_profile.description"]"
+             Icon="bi-window-stack"
+             Flush="true"
+             IsDirty="IsDirty"
+             LoadError="@_loadError"
+             StatusMessage="@_statusText"
+             StatusKind="@_statusKind"
+             ShowPin="false"
+             CanCreate="@(_loadError == null && _views.Count > 0)"
+             CanSave="@(_loadError == null && _draft != null && _draftConfig != null)"
+             CanClone="@(_loadError == null && _draft != null)"
+             CanRename="@(_loadError == null && _draft != null)"
+             CanDelete="@(_loadError == null && _draft != null && _draft.Id != ChatViewProfile.DefaultId)"
+             OnCreate="CreateProfileAsync"
+             OnSave="SaveDraftAsync"
+             OnSelect="SelectProfile"
+             OnClone="CloneProfileAsync"
+             OnRename="RenameProfileAsync"
+             OnDelete="DeleteProfileAsync"
+             OnRetry="ReloadAsync">
+    <Body>
+        @if (_draft != null)
+        {
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-info-circle"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["chatview_profile.section_basic"]</h3>
+                        <p>@Loc["chatview_profile.section_basic_desc"]</p>
+                    </div>
+                </div>
+
+                <div class="cfg-grid">
+                    <div class="cfg-field cfg-span-6">
+                        <label class="su-label" for="chatview-profile-name">@Loc["chatview_profile.label_name"]</label>
+                        <input id="chatview-profile-name" class="su-input" @bind="_draft.Name" />
+                        <p class="cfg-field-hint">@Loc["chatview_profile.name_hint"]</p>
+                    </div>
+                    <div class="cfg-field cfg-span-6">
+                        <label class="su-label">@Loc["chatview_profile.label_id"]</label>
+                        <div class="cfg-readonly-row">
+                            <code title="@_draft.Id">@_draft.Id</code>
+                        </div>
+                        <p class="cfg-field-hint">@Loc["chatview_profile.id_hint"]</p>
+                    </div>
+                </div>
+
+                @if (_draft.Id == ChatViewProfile.DefaultId)
+                {
+                    <div class="cfg-note">
+                        <i class="bi bi-lock-fill"></i>
+                        <span>@Loc["chatview_profile.default_hint"]</span>
+                    </div>
+                }
+            </section>
+
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-window-stack"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["chatview_profile.section_view"]</h3>
+                        <p>@Loc["chatview_profile.section_view_desc"]</p>
+                    </div>
+                </div>
+
+                @if (_views.Count == 0)
+                {
+                    <div class="cfg-note is-danger">
+                        <i class="bi bi-exclamation-octagon-fill"></i>
+                        <span>@Loc["chatview_profile.no_views"]</span>
+                    </div>
+                }
+                else
+                {
+                    <div class="cfg-field">
+                        <label class="su-label" for="chatview-profile-base-view">@Loc["chatview_profile.label_base_view"]</label>
+                        <select id="chatview-profile-base-view" class="su-input"
+                                value="@_draft.BaseViewId"
+                                @onchange="OnBaseViewChanged">
+                            @if (string.IsNullOrEmpty(_draft.BaseViewId))
+                            {
+                                <option value="">@Loc["chatview_profile.select_base_view"]</option>
+                            }
+                            @foreach (var view in _views)
+                            {
+                                <option value="@view.Id">@view.Icon @Loc[view.NameKey]</option>
+                            }
+                            @if (!string.IsNullOrEmpty(_draft.BaseViewId) && Views.GetById(_draft.BaseViewId) == null)
+                            {
+                                <option value="@_draft.BaseViewId">@Loc.Format("chatview_profile.base_view_unknown", _draft.BaseViewId)</option>
+                            }
+                        </select>
+                        <p class="cfg-field-hint">@Loc["chatview_profile.base_view_hint"]</p>
+                        @if (CurrentBaseView is { } selectedBase)
+                        {
+                            @if (selectedBase.DescriptionKey is not null)
+                            {
+                                <p class="cfg-field-hint">@Loc[selectedBase.DescriptionKey]</p>
+                            }
+                        }
+                        else if (!string.IsNullOrEmpty(_draft.BaseViewId))
+                        {
+                            <p class="cfg-field-error">@Loc.Format("chatview_profile.base_view_unknown", _draft.BaseViewId)</p>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="cfg-section">
+                <div class="cfg-section-head">
+                    <span class="cfg-section-icon"><i class="bi bi-sliders"></i></span>
+                    <div class="cfg-section-title">
+                        <h3>@Loc["chatview_profile.section_options"]</h3>
+                        <p>@Loc["chatview_profile.section_options_desc"]</p>
+                    </div>
+                </div>
+
+                @if (_configError != null)
+                {
+                    <div class="cfg-note is-warning">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                        <span>@_configError</span>
+                    </div>
+                }
+
+                @if (CurrentBaseView is { } currentBase && _draftConfig != null)
+                {
+                    <ErrorBoundary @key="_editorKey">
+                        <ChildContent>
+                            <DynamicComponent @key="_editorKey" Type="currentBase.EditorType" Parameters="EditorParameters" />
+                        </ChildContent>
+                        <ErrorContent Context="ex">
+                            <div class="cfg-note is-danger">
+                                <i class="bi bi-exclamation-octagon-fill"></i>
+                                <span>@Loc.Format("chatview_profile.editor_error", ex?.Message ?? string.Empty)</span>
+                            </div>
+                        </ErrorContent>
+                    </ErrorBoundary>
+                }
+                else if (CurrentBaseView is null)
+                {
+                    <p class="cfg-field-hint">@Loc["chatview_profile.options_need_base_view"]</p>
+                }
+            </section>
+        }
+    </Body>
+</ConfigShell>
+
+@code {
+    private List<ChatViewProfile> _profiles = [];
+    private List<ChatViewInfo> _views = [];
+    private string? _selectedId;
+    private ChatViewProfile? _draft;
+    private IChatViewConfig? _draftConfig;
+    private string? _configError;
+    private string? _loadError;
+    private string? _savedSnapshot;
+    private string _statusText = string.Empty;
+    private string _statusKind = "info";
+    private string _editorKey = string.Empty;
+    private int _editorRevision;
+
+    private bool IsDirty => _draft != null && _savedSnapshot != null && BuildSnapshot(_draft) != _savedSnapshot;
+
+    private ChatViewInfo? CurrentBaseView =>
+        _draft == null ? null : Views.GetById(_draft.BaseViewId);
+
+    private Dictionary<string, object>? EditorParameters => _draftConfig == null
+        ? null
+        : new Dictionary<string, object>
+        {
+            ["Config"] = _draftConfig,
+            ["OnConfigChanged"] = EventCallback.Factory.Create<IChatViewConfig>(this, OnConfigChangedAsync)
+        };
+
+    protected override void OnInitialized()
+    {
+        _views = Views.GetAll().ToList();
+        LoadProfiles(null);
+    }
+
+    private Task ReloadAsync()
+    {
+        LoadProfiles(_selectedId);
+        return Task.CompletedTask;
+    }
+
+    private void LoadProfiles(string? selectId)
+    {
+        try
+        {
+            _views = Views.GetAll().ToList();
+            _profiles = Profiles.GetAll().ToList();
+            _loadError = null;
+
+            var targetId = selectId;
+            if (string.IsNullOrEmpty(targetId) || _profiles.All(p => p.Id != targetId))
+                targetId = _profiles.FirstOrDefault(p => p.Id == ChatViewProfile.DefaultId)?.Id
+                    ?? _profiles.FirstOrDefault()?.Id;
+
+            _selectedId = targetId;
+            LoadDraft(targetId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "[ChatViewProfilesPage] Failed to load chat view profiles.");
+            _profiles = [];
+            _selectedId = null;
+            _draft = null;
+            _draftConfig = null;
+            _savedSnapshot = null;
+            _loadError = Loc.Format("chatview_profile.load_failed", ex.Message);
+        }
+    }
+
+    private void LoadDraft(string? profileId)
+    {
+        _draft = _profiles.FirstOrDefault(p => p.Id == profileId)?.Clone();
+        _draftConfig = null;
+        _configError = null;
+        _editorRevision++;
+        if (_draft == null)
+        {
+            _savedSnapshot = null;
+            _editorKey = string.Empty;
+            return;
+        }
+
+        var view = Views.GetById(_draft.BaseViewId);
+        if (view == null)
+        {
+            if (!string.IsNullOrEmpty(_draft.BaseViewId))
+                _configError = Loc.Format("chatview_profile.base_view_unknown", _draft.BaseViewId);
+            _savedSnapshot = BuildSnapshot(_draft);
+            _editorKey = $"{_draft.Id}:{_draft.BaseViewId}:{_editorRevision}";
+            return;
+        }
+
+        if (ChatViewConfigCodec.TryDeserialize(view, _draft.ConfigJson, out var config, out var error) && config != null)
+        {
+            _draftConfig = config;
+        }
+        else
+        {
+            Logger.LogWarning(
+                "[ChatViewProfilesPage] Profile '{ProfileId}' has invalid config for view '{ViewId}': {Error}",
+                _draft.Id, view.Id, error);
+            _configError = Loc.Format("chatview_profile.config_invalid_using_default", error ?? string.Empty);
+            try
+            {
+                _draftConfig = ChatViewConfigCodec.CreateDefault(view);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "[ChatViewProfilesPage] Failed to create default config for view '{ViewId}'.", view.Id);
+                _draftConfig = null;
+            }
+            if (_draftConfig != null)
+                _draft.ConfigJson = ChatViewConfigCodec.Serialize(_draftConfig);
+        }
+
+        _savedSnapshot = BuildSnapshot(_draft);
+        _editorKey = $"{_draft.Id}:{_draft.BaseViewId}:{_editorRevision}";
+    }
+
+    private static string BuildSnapshot(ChatViewProfile profile)
+        => string.Join("\u001f", profile.Id, profile.Name, profile.BaseViewId, profile.ConfigJson);
+
+    private void SelectProfile(string profileId)
+    {
+        _selectedId = profileId;
+        LoadDraft(profileId);
+        ClearStatus();
+    }
+
+    private Task CreateProfileAsync()
+    {
+        if (_views.Count == 0)
+        {
+            SetStatus(Loc["chatview_profile.error_no_views"], "error");
+            return Task.CompletedTask;
+        }
+
+        var baseViewId = _draft != null && Views.GetById(_draft.BaseViewId) != null
+            ? _draft.BaseViewId
+            : Views.GetDefault()?.Id ?? _views[0].Id;
+
+        var result = Profiles.Create(Loc["chatview_profile.new_name"], baseViewId);
+        if (!result.Success)
+        {
+            ShowFailure("create", result);
+            return Task.CompletedTask;
+        }
+
+        LoadProfiles(result.Profile!.Id);
+        ClearStatus();
+        SetStatus(Loc["chatview_profile.created"], "success");
+        return Task.CompletedTask;
+    }
+
+    private Task CloneProfileAsync()
+    {
+        if (_draft == null) return Task.CompletedTask;
+
+        var name = $"{_draft.Name} {Loc["chatview_profile.copy_suffix"]}".Trim();
+        var result = Profiles.Clone(_draft.Id, name);
+        if (!result.Success)
+        {
+            ShowFailure("clone", result);
+            return Task.CompletedTask;
+        }
+
+        LoadProfiles(result.Profile!.Id);
+        ClearStatus();
+        SetStatus(Loc["chatview_profile.cloned"], "success");
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (_draft == null || _draftConfig == null) return;
+
+        _draft.Name = (_draft.Name ?? string.Empty).Trim();
+        _draft.ConfigJson = ChatViewConfigCodec.Serialize(_draftConfig);
+
+        var result = Profiles.Update(_draft);
+        if (!result.Success)
+        {
+            ShowFailure("save", result);
+            return;
+        }
+
+        LoadProfiles(result.Profile!.Id);
+        ClearStatus();
+        SetStatus(Loc["chatview_profile.saved"], "success");
+        await Task.CompletedTask;
+    }
+
+    private Task RenameProfileAsync(string name)
+    {
+        if (_draft == null) return Task.CompletedTask;
+        _draft.Name = name;
+        return SaveDraftAsync();
+    }
+
+    private Task DeleteProfileAsync()
+    {
+        if (_draft == null) return Task.CompletedTask;
+
+        var result = Profiles.Delete(_draft.Id);
+        if (!result.Success)
+        {
+            ShowFailure("delete", result);
+            return Task.CompletedTask;
+        }
+
+        LoadProfiles(null);
+        ClearStatus();
+        SetStatus(Loc["chatview_profile.deleted"], "success");
+        return Task.CompletedTask;
+    }
+
+    private void OnBaseViewChanged(ChangeEventArgs e)
+    {
+        if (_draft == null) return;
+
+        var viewId = e.Value?.ToString() ?? string.Empty;
+        var view = Views.GetById(viewId);
+        if (view == null)
+        {
+            _configError = Loc.Format("chatview_profile.base_view_unknown", viewId);
+            return;
+        }
+
+        if (_draft.BaseViewId == view.Id) return;
+
+        try
+        {
+            _draft.BaseViewId = view.Id;
+            _draftConfig = ChatViewConfigCodec.CreateDefault(view);
+            _draft.ConfigJson = ChatViewConfigCodec.Serialize(_draftConfig);
+            _configError = null;
+            _editorRevision++;
+            _editorKey = $"{_draft.Id}:{_draft.BaseViewId}:{_editorRevision}";
+            SetStatus(Loc["chatview_profile.base_changed_reset"], "warning");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "[ChatViewProfilesPage] Failed to reset config for base view '{ViewId}'.", view.Id);
+            _draftConfig = null;
+            _configError = Loc.Format("chatview_profile.config_create_failed", ex.Message);
+        }
+    }
+
+    private Task OnConfigChangedAsync(IChatViewConfig config)
+    {
+        if (_draft == null) return Task.CompletedTask;
+        _draftConfig = config;
+        _draft.ConfigJson = ChatViewConfigCodec.Serialize(config);
+        _configError = null;
+        return Task.CompletedTask;
+    }
+
+    private string BaseViewLabel(string baseViewId)
+    {
+        var view = Views.GetById(baseViewId);
+        return view == null
+            ? Loc.Format("chatview_profile.base_view_unknown_short", baseViewId)
+            : $"{view.Icon} {Loc[view.NameKey]}";
+    }
+
+    private void ShowFailure(string operation, ChatViewProfileResult result)
+    {
+        Logger.LogWarning(
+            "[ChatViewProfilesPage] Failed to {Operation} chat view profile: {ErrorCode} {ErrorMessage}",
+            operation, result.ErrorCode, result.ErrorMessage);
+
+        var message = result.ErrorCode switch
+        {
+            ChatViewProfileErrorCode.InvalidName => Loc["chatview_profile.error_name_required"],
+            ChatViewProfileErrorCode.UnknownBaseView => Loc.Format(
+                "chatview_profile.error_base_view", _draft?.BaseViewId ?? string.Empty),
+            ChatViewProfileErrorCode.InvalidConfig => Loc.Format(
+                "chatview_profile.error_config", result.ErrorMessage ?? string.Empty),
+            ChatViewProfileErrorCode.DefaultProtected => Loc["chatview_profile.error_default_protected"],
+            ChatViewProfileErrorCode.NotFound => Loc["chatview_profile.error_not_found"],
+            _ => Loc.Format("chatview_profile.error_storage", result.ErrorMessage ?? string.Empty)
+        };
+
+        ClearStatus();
+        SetStatus(message, "error");
+    }
+
+    private void ClearStatus()
+    {
+        _statusText = string.Empty;
+        _statusKind = "info";
+    }
+
+    private void SetStatus(string message, string kind)
+    {
+        _statusText = message;
+        _statusKind = kind;
+    }
+}

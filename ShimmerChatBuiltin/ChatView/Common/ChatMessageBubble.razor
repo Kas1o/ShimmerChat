@@ -12,8 +12,8 @@
 @implements IDisposable
 
 @*
-	单条消息气泡。内置对话界面共用：标准界面直接逐条渲染，
-	聚合界面把它当作合并气泡里的一个分段（ShowSender=false）。
+	单条消息气泡。标准对话界面共用：普通工具调用模式逐条渲染，
+	聚合工具调用模式把它当作合并气泡里的一个分段（ShowSender=false）。
 	样式由 ChatViewShell 内联输出，因此这里不附带 .razor.css。
 *@
 
@@ -135,7 +135,7 @@
 	{
 		@if (!string.IsNullOrEmpty(message.Thinking))
 		{
-			<details class="@ThinkingClass" open="@(!_thinkingCollapsed)">
+			<details class="@ThinkingClass" open="@ThinkingExpandedByDefault">
 				<summary>
 					<span>@Loc[ThinkingActive ? "msg.thinking" : "msg.thinking_done"]</span>
 					@if (ThinkingActive)
@@ -166,7 +166,7 @@
 
 		@if (message.sender == ShimmerChatLib.Sender.ToolResult)
 		{
-			<details class="chat-msg-tool-result" open="@(!_toolResultCollapsed)">
+			<details class="chat-msg-tool-result" open="@ToolResultExpandedByDefault">
 				<summary class="chat-msg-tool-summary">@ToolResultTitle</summary>
 				<div class="chat-msg-body">
 					@DisplayContent
@@ -187,7 +187,7 @@
 
 	@if (!isAdvancedEditMode && ShowToolCalls && message.ToolCalls is { Count: > 0 })
 	{
-		<ToolCallDetails message="message" />
+		<ToolCallDetails message="message" ExpandedByDefault="ToolCallExpandedByDefault" />
 	}
 </div>
 
@@ -200,7 +200,7 @@
 	[Parameter, EditorRequired]
 	public ShimmerChatLib.Message message { get; set; } = default!;
 
-	/// <summary>是否显示发送者与单条消息操作（聚合界面的分段设为 false）。</summary>
+	/// <summary>是否显示发送者与单条消息操作（聚合模式的分段设为 false）。</summary>
 	[Parameter]
 	public bool ShowSender { get; set; } = true;
 
@@ -210,20 +210,32 @@
 
 	/// <summary>
 	/// 紧凑模式（<see cref="ShowSender"/> = false）下是否仍然显示重新生成 / 续写。
-	/// 默认关闭：聚合界面把整块级的重新生成 / 续写放在回合头部，分段内不再重复提供。
+	/// 默认关闭：聚合工具调用模式把整块级的重新生成 / 续写放在回合头部，分段内不再重复提供。
 	/// </summary>
 	[Parameter]
 	public bool ShowRegenerate { get; set; }
 
 	/// <summary>
 	/// 是否在正文下方内联展示该消息的工具调用。
-	/// 聚合界面把工具调用分离到折叠的活动块中，因此对正文块传 false。
+	/// 聚合工具调用模式把工具调用分离到折叠的活动块中，因此对正文块传 false。
 	/// </summary>
 	[Parameter]
 	public bool ShowToolCalls { get; set; } = true;
 
+	/// <summary>思考区域默认是否展开（来自当前对话界面配置文件的选项）。</summary>
+	[Parameter]
+	public bool ThinkingExpandedByDefault { get; set; }
+
+	/// <summary>工具调用条目默认是否展开（来自当前对话界面配置文件的选项）。</summary>
+	[Parameter]
+	public bool ToolCallExpandedByDefault { get; set; }
+
+	/// <summary>工具结果区域默认是否展开（来自当前对话界面配置文件的选项）。</summary>
+	[Parameter]
+	public bool ToolResultExpandedByDefault { get; set; }
+
 	/// <summary>
-	/// 工具结果折叠标题的覆盖值（聚合界面用工具名替代默认的「详细内容」）。
+	/// 工具结果折叠标题的覆盖值（聚合工具调用模式用工具名替代默认的「详细内容」）。
 	/// null 时使用默认本地化标题。
 	/// </summary>
 	[Parameter]
@@ -267,12 +279,7 @@
 			allowCacheWrites: !message.IsStreaming,
 			RenderPosition.Thinking);
 
-	/// <summary>
-	/// 界面上一次读取的全局显示设置。这些值只在设置页修改，而设置页会卸载聊天组件；
-	/// 缓存在气泡里可以避免每次重渲染都读一遍 KV 存储（LiteDB 实现是一次磁盘查询）。
-	/// </summary>
-	private bool? _thinkingCollapsedSetting;
-	private bool? _toolResultCollapsedSetting;
+	/// <summary>续写开关仍属于全局杂项设置，缓存在气泡里避免每次重渲染都读 KV。</summary>
 	private bool? _continuationEnabledSetting;
 	private bool _userNameLoaded;
 	private string? _userNameSetting;
@@ -386,24 +393,6 @@
 	{
 		_continuationEnabledSetting ??= ReadBoolSetting("MiscSettings", "enableContinue", defaultValue: false);
 		return _continuationEnabledSetting.Value;
-	}
-
-	private bool _thinkingCollapsed
-	{
-		get
-		{
-			_thinkingCollapsedSetting ??= ReadBoolSetting("App", "thinking_collapsed", defaultValue: true);
-			return _thinkingCollapsedSetting.Value;
-		}
-	}
-
-	private bool _toolResultCollapsed
-	{
-		get
-		{
-			_toolResultCollapsedSetting ??= ReadBoolSetting("App", "toolresult_collapsed", defaultValue: true);
-			return _toolResultCollapsedSetting.Value;
-		}
 	}
 
 	private bool ReadBoolSetting(string spaceId, string key, bool defaultValue)

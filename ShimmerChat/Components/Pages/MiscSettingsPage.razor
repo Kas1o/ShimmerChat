@@ -27,19 +27,6 @@
 </div>
 
 <div class="su-group">
-	<h4>@Loc["misc.display_settings"]</h4>
-
-	<input type="checkbox" id="thinking-collapsed" @bind="_thinkingCollapsed" />
-	<label for="thinking-collapsed">@Loc["misc.thinking_collapsed"]</label>
-
-	<input type="checkbox" id="toolcall-collapsed" @bind="_toolCallCollapsed" />
-	<label for="toolcall-collapsed">@Loc["misc.tool_call_collapsed"]</label>
-
-	<input type="checkbox" id="toolresult-collapsed" @bind="_toolResultCollapsed" />
-	<label for="toolresult-collapsed">@Loc["misc.tool_result_collapsed"]</label>
-</div>
-
-<div class="su-group">
 	<h4>@Loc["misc.user_settings"]</h4>
 
 	<label for="username">@Loc["misc.user_name"]</label>
@@ -216,40 +203,6 @@
 		}
 	} = false;
 
-	private bool _thinkingCollapsed
-	{
-		get => field;
-		set
-		{
-			if (field == value) return;
-			field = value;
-			Save();
-		}
-	} = true;
-
-	private bool _toolCallCollapsed
-	{
-		get => field;
-		set
-		{
-			if (field == value) return;
-			field = value;
-			Save();
-		}
-	} = true;
-
-	private bool _toolResultCollapsed
-	{
-		get => field;
-		set
-		{
-			if (field == value) return;
-			field = value;
-			Save();
-		}
-	} = true;
-
-
 	private string notificationPermissionStatus = "";
 
 	/// <summary>读取以枚举名存储的 KV 设置；缺失或非法时回退默认值（服务读取侧同样收敛并记日志）。</summary>
@@ -269,9 +222,6 @@
 		KVData.Write("App", "enable_notifications", _enableNotifications ? "true": "false");
 		KVData.Write("App", "auto_scroll_down", _autoScrollDown ? "true": "false");
 		KVData.Write("App", "virtualize", _virtualize ? "true" : "false");
-		KVData.Write("App", "thinking_collapsed", _thinkingCollapsed ? "true" : "false");
-		KVData.Write("App", "toolcall_collapsed", _toolCallCollapsed ? "true" : "false");
-		KVData.Write("App", "toolresult_collapsed", _toolResultCollapsed ? "true" : "false");
 		KVData.Write("App", ImageAttachmentService.StorageModeKey, _ImageStorageMode);
 		KVData.Write("App", ImageAttachmentService.UploadProcessingModeKey, _ImageProcessingMode);
 		KVData.Write("App", ImageAttachmentService.UploadPixelBudgetKey, _ImagePixelBudget.ToString());
@@ -296,18 +246,6 @@
 		if (bool.TryParse(KVData.Read("App", "virtualize"), out var virtualize))
 		{
 			_virtualize = virtualize;
-		}
-		if (bool.TryParse(KVData.Read("App", "thinking_collapsed"), out var thinkingCollapsed))
-		{
-			_thinkingCollapsed = thinkingCollapsed;
-		}
-		if (bool.TryParse(KVData.Read("App", "toolcall_collapsed"), out var toolCallCollapsed))
-		{
-			_toolCallCollapsed = toolCallCollapsed;
-		}
-		if (bool.TryParse(KVData.Read("App", "toolresult_collapsed"), out var toolResultCollapsed))
-		{
-			_toolResultCollapsed = toolResultCollapsed;
 		}
 		_UserName = KVData.Read("User", "username") ?? "";
 		_ImageStorageMode = ReadEnumSetting(ImageAttachmentService.StorageModeKey, ImageStorageMode.UserUploadImage);

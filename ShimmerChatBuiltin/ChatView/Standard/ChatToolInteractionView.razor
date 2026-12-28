@@ -12,7 +12,7 @@
 	if (Interaction.AssistantTextSeparated)
 	{
 		<div class="chat-msg chat-msg-ai chat-msg-toolonly">
-			<ToolCallDetails message="Interaction.Assistant" />
+			<ToolCallDetails message="Interaction.Assistant" ExpandedByDefault="ToolCallExpandedByDefault" />
 		</div>
 	}
 	else
@@ -21,7 +21,10 @@
 			message="Interaction.Assistant"
 			ShowSender="false"
 			ShowActions="true"
-			ShowToolCalls="true" />
+			ShowToolCalls="true"
+			ThinkingExpandedByDefault="ThinkingExpandedByDefault"
+			ToolCallExpandedByDefault="ToolCallExpandedByDefault"
+			ToolResultExpandedByDefault="ToolResultExpandedByDefault" />
 	}
 }
 
@@ -32,6 +35,9 @@
 		ShowSender="false"
 		ShowActions="true"
 		ShowToolCalls="true"
+		ThinkingExpandedByDefault="ThinkingExpandedByDefault"
+		ToolCallExpandedByDefault="ToolCallExpandedByDefault"
+		ToolResultExpandedByDefault="ToolResultExpandedByDefault"
 		ToolResultTitleOverride="@ToolTitle(toolResult)" />
 }
 
@@ -39,6 +45,12 @@
 	[Parameter, EditorRequired] public ChatViewContext Context { get; set; } = default!;
 
 	[Parameter, EditorRequired] public ChatToolInteraction Interaction { get; set; } = default!;
+
+	[Parameter] public bool ThinkingExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolCallExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolResultExpandedByDefault { get; set; }
 
 	/// <summary>工具结果折叠标题：有工具名时用工具名，否则回退到默认标题。</summary>
 	private static string? ToolTitle(ChatToolResult toolResult)

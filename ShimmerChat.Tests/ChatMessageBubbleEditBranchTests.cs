@@ -41,6 +41,8 @@ public class ChatMessageBubbleEditBranchTests
     {
         Chat = chat,
         Agent = Agent.Create("TestAgent", "intro"),
+        Profile = new ChatViewProfile { Id = ChatViewProfile.DefaultId, Name = "Default", BaseViewId = "standard" },
+        Config = new EmptyChatViewConfig(),
         IsGenerating = () => isGenerating,
         GenerationPhase = () => null,
         SendAsync = _ => Task.CompletedTask,

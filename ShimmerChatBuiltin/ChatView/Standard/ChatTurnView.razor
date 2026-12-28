@@ -59,7 +59,11 @@
 			var block = Unit.Blocks[i];
 			if (block is ChatToolActivityBlock activity)
 			{
-				<ChatActivityView Context="Context" Block="activity" IsActiveTurn="IsActive" />
+				<ChatActivityView Context="Context" Block="activity" IsActiveTurn="IsActive"
+					ExpandedByDefault="ToolCallExpandedByDefault"
+					ThinkingExpandedByDefault="ThinkingExpandedByDefault"
+					ToolCallExpandedByDefault="ToolCallExpandedByDefault"
+					ToolResultExpandedByDefault="ToolResultExpandedByDefault" />
 			}
 			else if (block is ChatTextBlock text)
 			{
@@ -68,7 +72,10 @@
 					message="text.Assistant"
 					ShowSender="false"
 					ShowActions="true"
-					ShowToolCalls="false" />
+					ShowToolCalls="false"
+					ThinkingExpandedByDefault="ThinkingExpandedByDefault"
+					ToolCallExpandedByDefault="ToolCallExpandedByDefault"
+					ToolResultExpandedByDefault="ToolResultExpandedByDefault" />
 			}
 		}
 	</div>
@@ -84,6 +91,12 @@
 	/// 工具执行期间单条消息可能已结束生成，但回合仍然是活跃的。
 	/// </summary>
 	[Parameter] public bool IsActive { get; set; }
+
+	[Parameter] public bool ThinkingExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolCallExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolResultExpandedByDefault { get; set; }
 
 	private int AssistantCount => Unit.Messages.Count(m => m.sender == Sender.AI);
 

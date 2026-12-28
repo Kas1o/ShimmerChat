@@ -55,14 +55,15 @@ namespace ShimmerChatBuiltin.Creator
                 "Actions: 'list' all agents (guid, name, tags, chat count, which private trees exist); " +
                 "'get' one agent's full settings {agent_id}; 'create' {name, user_intro?, greeting?, " +
                 "alternative_greetings?, tags?, avatar_path?, background_path?}; 'update' {agent_id, name?, " +
-                "user_intro?, greeting?, tags?, chat_view_id?, alternative_greetings?, avatar_path?, " +
+                "user_intro?, greeting?, tags?, chat_view_profile_id?, alternative_greetings?, avatar_path?, " +
                 "background_path?} — only fields present in the arguments are changed, " +
-                "an explicit null clears greeting, chat_view_id or an image path; 'delete' {agent_id} removes the agent from " +
+                "an explicit null clears greeting, chat_view_profile_id or an image path; 'delete' {agent_id} removes the agent from " +
                 "the registry while its chats stay in storage (this mirrors the UI delete; confirm with the " +
                 "user first); 'get_pipeline' {agent_id, pipeline} returns the agent's private tree JSON for " +
                 "'pre' | 'post' | 'render'; 'set_pipeline' {agent_id, pipeline, tree_json} validates then stores " +
                 "a private tree — an empty or '{}' tree_json clears it so the global/default pipeline applies; " +
-                "'list_chat_views' shows the ids usable as chat_view_id. " +
+                "'list_chat_view_profiles' shows the profile ids usable as chat_view_profile_id; " +
+                "'list_chat_views' shows the base chat interface ids that profiles can build on. " +
                 "Image paths must point to an existing file inside UserUploadImage and may be given as " +
                 "'avatar.png' or '/userimages/avatar.png'. " +
                 "Tree JSON is a wrapper object {\"Id\",\"Name\",\"IsExpanded\",\"IsBypassed\",\"Node\":{...}} where " +
@@ -75,7 +76,7 @@ namespace ShimmerChatBuiltin.Creator
                     name = "action",
                     type = ParameterType.String,
                     description = "Operation to perform.",
-                    @enum = ["list", "get", "create", "update", "delete", "get_pipeline", "set_pipeline", "list_chat_views"]
+                    @enum = ["list", "get", "create", "update", "delete", "get_pipeline", "set_pipeline", "list_chat_views", "list_chat_view_profiles"]
                 }, true),
                 (new ToolParameter
                 {
@@ -115,9 +116,9 @@ namespace ShimmerChatBuiltin.Creator
                 }, false),
                 (new ToolParameter
                 {
-                    name = "chat_view_id",
+                    name = "chat_view_profile_id",
                     type = ParameterType.String,
-                    description = "Chat view id from list_chat_views; null uses the default view (update)."
+                    description = "Chat view profile id from list_chat_view_profiles; null uses the default profile (update)."
                 }, false),
                 (new ToolParameter
                 {
@@ -176,6 +177,7 @@ namespace ShimmerChatBuiltin.Creator
                 "get_pipeline" => Task.FromResult(GetPipeline(args)),
                 "set_pipeline" => Task.FromResult(SetPipeline(args)),
                 "list_chat_views" => Task.FromResult(ListChatViews()),
+                "list_chat_view_profiles" => Task.FromResult(ListChatViewProfiles()),
                 _ => Task.FromResult(ToolResult.Fail(ToolErrorCodes.InvalidArguments,
                     $"Unknown action '{action}'."))
             };
@@ -240,7 +242,7 @@ namespace ShimmerChatBuiltin.Creator
                 greeting = agent.Greeting,
                 alternative_greetings = agent.AlternativeGreetings,
                 tags = agent.Tags,
-                chat_view_id = agent.ChatViewId,
+                chat_view_profile_id = agent.ChatViewProfileId,
                 avatar_path = agent.AvatarPath,
                 background_path = agent.BackgroundPath,
                 chat_count = agent.ChatGuids.Count,
@@ -340,15 +342,37 @@ namespace ShimmerChatBuiltin.Creator
                 mutations.Add(("tags", a => a.Tags = tags!));
             }
 
-            if (args.ContainsKey("chat_view_id"))
+            if (args.ContainsKey("chat_view_profile_id"))
             {
-                if (!CreatorShared.TryGetStringArg(args, "chat_view_id", out var viewId, out var viewIdError))
-                    return ToolResult.Fail(ToolErrorCodes.InvalidArguments, viewIdError!);
-                if (viewId != null && IsUnknownChatView(viewId, out var viewNames))
-                    return ToolResult.Fail(ToolErrorCodes.InvalidArguments,
-                        $"Unknown chat_view_id '{viewId}'. Registered ids: {viewNames}. " +
-                        "Use the list_chat_views action to inspect them.");
-                mutations.Add(("chat_view_id", a => a.ChatViewId = viewId));
+                if (!CreatorShared.TryGetStringArg(args, "chat_view_profile_id", out var profileId, out var profileIdError))
+                    return ToolResult.Fail(ToolErrorCodes.InvalidArguments, profileIdError!);
+                if (!string.IsNullOrEmpty(profileId))
+                {
+                    var profiles = _services?.GetService(typeof(IChatViewProfileService)) as IChatViewProfileService;
+                    if (profiles == null)
+                        return ToolResult.Fail(ToolErrorCodes.HostServiceUnavailable,
+                            "The chat view profile service is not available in this context.");
+
+                    IReadOnlyList<ChatViewProfile> allProfiles;
+                    try
+                    {
+                        allProfiles = profiles.GetAll();
+                    }
+                    catch (Exception ex)
+                    {
+                        return ToolResult.Fail(ToolErrorCodes.ServiceError,
+                            "The chat view profile store is unreadable.", ex.ToString());
+                    }
+
+                    if (allProfiles.All(p => p.Id != profileId))
+                    {
+                        return ToolResult.Fail(ToolErrorCodes.InvalidArguments,
+                            $"Unknown chat_view_profile_id '{profileId}'. Registered profile ids: " +
+                            $"{string.Join(", ", allProfiles.Select(p => p.Id))}. " +
+                            "Use the list_chat_view_profiles action to inspect them.");
+                    }
+                }
+                mutations.Add(("chat_view_profile_id", a => a.ChatViewProfileId = string.IsNullOrEmpty(profileId) ? null : profileId));
             }
 
             if (args.ContainsKey("avatar_path"))
@@ -368,7 +392,7 @@ namespace ShimmerChatBuiltin.Creator
             if (mutations.Count == 0)
                 return ToolResult.Fail(ToolErrorCodes.InvalidArguments,
                     "No updatable fields present. Provide at least one of: name, user_intro, greeting, " +
-                    "alternative_greetings, tags, chat_view_id, avatar_path, background_path.");
+                    "alternative_greetings, tags, chat_view_profile_id, avatar_path, background_path.");
 
             // Agent.Update 在进程内互斥下读改写，避免与其他电路的整对象 Save 相互覆盖。
             Agent updated;
@@ -547,10 +571,41 @@ namespace ShimmerChatBuiltin.Creator
                 name = _loc[v.NameKey],
                 description = v.DescriptionKey != null ? _loc[v.DescriptionKey] : null,
                 icon = v.Icon,
-                is_default = v.IsDefault
+                is_default = v.IsDefault,
+                config_type = v.ConfigType.FullName,
+                editor_type = v.EditorType.FullName
             }).ToArray();
 
             return ToolResult.Ok(CreatorShared.Json(new { count = views.Length, views }));
+        }
+
+        private ToolResult ListChatViewProfiles()
+        {
+            var profiles = _services?.GetService(typeof(IChatViewProfileService)) as IChatViewProfileService;
+            if (profiles == null)
+                return ToolResult.Fail(ToolErrorCodes.HostServiceUnavailable,
+                    "The chat view profile service is not available in this context.");
+
+            IReadOnlyList<ChatViewProfile> allProfiles;
+            try
+            {
+                allProfiles = profiles.GetAll();
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail(ToolErrorCodes.ServiceError,
+                    "The chat view profile store is unreadable.", ex.ToString());
+            }
+
+            var items = allProfiles.Select(p => new
+            {
+                id = p.Id,
+                name = p.Name,
+                base_view_id = p.BaseViewId,
+                is_default = p.Id == ChatViewProfile.DefaultId
+            }).ToArray();
+
+            return ToolResult.Ok(CreatorShared.Json(new { count = items.Length, profiles = items }));
         }
 
         // ------------------------------------------------------------------
@@ -605,7 +660,7 @@ namespace ShimmerChatBuiltin.Creator
             agent_id = agent.Guid,
             name = agent.Name,
             tags = agent.Tags,
-            chat_view_id = agent.ChatViewId,
+            chat_view_profile_id = agent.ChatViewProfileId,
             chat_count = agent.ChatGuids.Count,
             pipelines = PipelineFlags(agent)
         };
@@ -702,21 +757,6 @@ namespace ShimmerChatBuiltin.Creator
 
             storedPath = normalized;
             return true;
-        }
-
-        private bool IsUnknownChatView(string viewId, out string knownIds)
-        {
-            var registry = _services?.GetService(typeof(IChatViewRegistry)) as IChatViewRegistry;
-            var views = registry?.GetAll();
-            if (views == null || views.Count == 0)
-            {
-                // 注册表不可用时无法校验：按原样接受，由宿主在显示期做显式回退 + 告警。
-                knownIds = "";
-                return false;
-            }
-
-            knownIds = string.Join(", ", views.Select(v => v.Id));
-            return views.All(v => v.Id != viewId);
         }
 
         private static bool TryGetAgentId(JObject args, out Guid agentId, out ToolResult failure)

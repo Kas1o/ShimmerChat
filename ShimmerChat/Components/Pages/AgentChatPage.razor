@@ -11,7 +11,7 @@
 @inject IMessageStoreService messageStore
 @inject ILocService Loc
 @inject IPanelDraftStore PanelDrafts
-@inject IChatViewRegistry ChatViews
+@inject IChatViewProfileService ChatViewProfiles
 @inject IToolInteractionService ToolInteractions
 @inject NavigationManager navigation
 @inject ILogger<AgentChatPage> logger
@@ -28,17 +28,17 @@
 {
 	<PageTitle>@($"{agent!.Name} | {chat.Name}")</PageTitle>
 
-	@if (UnresolvedChatViewId != null)
+	@if (ViewResolutionWarning is not null)
 	{
 		<div class="chat-view-warning">
 			<i class="bi bi-exclamation-triangle"></i>
-			<span>@Loc.Format("chat.chat_view_missing", UnresolvedChatViewId)</span>
+			<span>@ViewResolutionWarning</span>
 		</div>
 	}
 
-	@if (CurrentView != null)
+	@if (ResolvedView?.View is { } currentView && ViewContext != null)
 	{
-		<DynamicComponent Type="CurrentView.ComponentType" Parameters="ViewParameters" />
+		<DynamicComponent Type="currentView.ComponentType" Parameters="ViewParameters" />
 	}
 	else
 	{
@@ -46,7 +46,10 @@
 	}
 
 	@* 工具交互浮层：由宿主渲染，因此与具体对话界面无关（插件界面同样可用） *@
-	<ShimmerChatLib.Components.ToolInteractionDock ChatGuid="chat.Guid" ViewContext="ViewContext!" />
+	@if (ViewContext != null)
+	{
+		<ShimmerChatLib.Components.ToolInteractionDock ChatGuid="chat.Guid" ViewContext="ViewContext" />
+	}
 
 	<ShimmerChat.Components.SubComponents.ChatPluginPanelContainer AgentGuid="agent.Guid" ChatGuid="chat.Guid" PanelContext="PanelContext" @ref="ChatPluginPanelContainer"/>
 }
@@ -81,24 +84,39 @@
 
 	private ShimmerChatLib.Panel.ChatPanelContext? _panelContext;
 	private ChatViewContext? _viewContext;
+	private ResolvedChatView? _resolvedView;
 	#endregion
 
 	#region 对话界面
 
 	/// <summary>
-	/// 当前 Agent 选定的对话界面。未指定时使用默认界面；
-	/// 指定了未注册的 Id 时同样回退到默认界面，但界面上的警告条会明示这一点。
+	/// 按 Agent 选择的配置文件解析出基底界面与配置。回退细情由服务给出，
+	/// 本页只负责在警告条中展示；解析结果按 Agent 实例缓存，重载 Agent 时清空。
 	/// </summary>
-	private ChatViewInfo? CurrentView => agent == null
-		? null
-		: ChatViews.GetById(agent.ChatViewId) ?? ChatViews.GetDefault();
+	private ResolvedChatView? ResolvedView
+	{
+		get
+		{
+			if (agent == null) return null;
+			return _resolvedView ??= ChatViewProfiles.ResolveForAgent(agent);
+		}
+	}
 
-	/// <summary>Agent 指定了但未注册的界面 Id（null 表示无需提示）。</summary>
-	private string? UnresolvedChatViewId => agent != null
-		&& !string.IsNullOrEmpty(agent.ChatViewId)
-		&& ChatViews.GetById(agent.ChatViewId) == null
-			? agent.ChatViewId
-			: null;
+	/// <summary>解析发生显式回退时给用户看的告警（null 表示无需提示）。</summary>
+	private string? ViewResolutionWarning => ResolvedView is { Issue: not ChatViewResolutionIssue.None } resolved
+		? resolved.Issue switch
+		{
+			ChatViewResolutionIssue.ProfileMissing =>
+				Loc.Format("chat.chat_view_profile_missing", resolved.IssueDetail ?? string.Empty),
+			ChatViewResolutionIssue.ProfileStoreInvalid =>
+				Loc.Format("chat.chat_view_profile_store_invalid", resolved.IssueDetail ?? string.Empty),
+			ChatViewResolutionIssue.BaseViewMissing =>
+				Loc.Format("chat.chat_view_base_missing", resolved.IssueDetail ?? string.Empty),
+			ChatViewResolutionIssue.ConfigInvalid =>
+				Loc.Format("chat.chat_view_config_invalid", resolved.IssueDetail ?? string.Empty),
+			_ => null
+		}
+		: null;
 
 	/// <summary>
 	/// 交给对话界面的宿主契约。Chat / Agent 是页面正在使用的同一实例，
@@ -109,13 +127,17 @@
 		get
 		{
 			if (chat == null || agent == null) return null;
+			var resolved = ResolvedView;
+			if (resolved?.View == null || resolved.Config == null) return null;
 
 			if (_viewContext != null
 				&& ReferenceEquals(_viewContext.Chat, chat)
-				&& ReferenceEquals(_viewContext.Agent, agent))
+				&& ReferenceEquals(_viewContext.Agent, agent)
+				&& ReferenceEquals(_viewContext.Profile, resolved.Profile)
+				&& ReferenceEquals(_viewContext.Config, resolved.Config))
 				return _viewContext;
 
-			_viewContext = BuildChatViewContext(chat, agent);
+			_viewContext = BuildChatViewContext(chat, agent, resolved);
 			return _viewContext;
 		}
 	}
@@ -127,10 +149,12 @@
 	};
 	#pragma warning restore CS8974
 
-	private ChatViewContext BuildChatViewContext(Chat currentChat, Agent currentAgent) => new()
+	private ChatViewContext BuildChatViewContext(Chat currentChat, Agent currentAgent, ResolvedChatView resolved) => new()
 	{
 		Chat = currentChat,
 		Agent = currentAgent,
+		Profile = resolved.Profile,
+		Config = resolved.Config!,
 		IsGenerating = () => session is { IsActive: true },
 		// 有工具在等用户回答时，阶段显示"等待回答"而不是误导性的"后处理"
 		GenerationPhase = () => ToolInteractions.GetPending(currentChat.Guid).Count > 0
@@ -639,6 +663,7 @@
 		agent = null;
 		chat = null;
 		_viewContext = null;
+		_resolvedView = null;
 
 		if (Guid.TryParse(AgentGuid, out var guid))
 		{
@@ -683,8 +708,6 @@
 			}
 		}
 
-		WarnIfChatViewMissing();
-
 		await base.OnParametersSetAsync();
 	}
 
@@ -712,19 +735,6 @@
 			"[AgentChatPage] Chat {ChatGuid}: {Count} message(s) were left in a non-completed generation state " +
 			"by an interrupted run; reset to Completed.",
 			chat.Guid, stale.Count);
-	}
-
-	/// <summary>
-	/// Agent 指定的对话界面未注册时（插件被移除等）明确记录，避免只表现为「界面变了」。
-	/// </summary>
-	private void WarnIfChatViewMissing()
-	{
-		if (agent == null || string.IsNullOrEmpty(agent.ChatViewId)) return;
-		if (ChatViews.GetById(agent.ChatViewId) != null) return;
-
-		logger.LogError(
-			"[AgentChatPage] Agent {AgentGuid} 指定的对话界面 '{ChatViewId}' 未注册，已回退到默认界面。",
-			agent.Guid, agent.ChatViewId);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -798,7 +808,8 @@
 		try
 		{
 			agent = Agent.Load(agent.Guid, KVData);
-			WarnIfChatViewMissing();
+			_resolvedView = null;
+			_viewContext = null;
 		}
 		catch (Exception ex)
 		{

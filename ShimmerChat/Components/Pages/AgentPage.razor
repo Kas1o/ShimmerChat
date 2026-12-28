@@ -19,6 +19,7 @@
 @inject IGenerationEventStore EventStore
 @inject IGenerationProviderRegistry ProviderRegistry
 @inject IChatViewRegistry ChatViewRegistry
+@inject IChatViewProfileService ChatViewProfiles
 @inject IChatCreationService ChatCreationService
 @inject GenerationProviderHostService ProviderHost
 @inject ILogger<AgentPage> logger
@@ -552,23 +553,35 @@
                     <div class="settings-group">
                         <h4><i class="bi bi-window-stack"></i> @Loc["agent.section_chat_view"]</h4>
                         <div class="settings-field">
-                            <label>@Loc["agent.label_chat_view"]</label>
-                            <select class="shimmer-input" style="max-width:320px;" value="@ChatViewId" @onchange="OnChatViewChanged">
-                                <option value="">@Loc["agent.chat_view_default"]</option>
-                                @foreach (var view in _chatViews)
+                            <label>@Loc["agent.label_chat_view_profile"]</label>
+                            <select class="shimmer-input" style="max-width:320px;" value="@ChatViewProfileId" @onchange="OnChatViewProfileChanged">
+                                <option value="">@Loc["agent.chat_view_profile_default"]</option>
+                                @foreach (var profile in _chatViewProfiles)
                                 {
-                                    <option value="@view.Id">@view.Icon @Loc[view.NameKey]</option>
+                                    <option value="@profile.Id">@profile.Name</option>
                                 }
-                                @if (UnknownChatViewId is not null)
+                                @if (UnknownChatViewProfileId is not null)
                                 {
-                                    <option value="@UnknownChatViewId">@Loc.Format("agent.chat_view_unknown", UnknownChatViewId)</option>
+                                    <option value="@UnknownChatViewProfileId">@Loc.Format("agent.chat_view_profile_unknown", UnknownChatViewProfileId)</option>
                                 }
                             </select>
-                            <p class="gen-config-hint">@Loc["agent.chat_view_hint"]</p>
-                            @if (SelectedChatViewDescription is not null)
+                            <p class="gen-config-hint">@Loc["agent.chat_view_profile_hint"]</p>
+                            @if (SelectedChatViewProfile is { } selectedProfile)
                             {
-                                <p class="gen-config-hint">@Loc[SelectedChatViewDescription]</p>
+                                @if (SelectedChatViewProfileBase is { } baseView)
+                                {
+                                    <p class="gen-config-hint">@Loc.Format("agent.chat_view_profile_base", $"{baseView.Icon} {Loc[baseView.NameKey]}")</p>
+                                    @if (baseView.DescriptionKey is not null)
+                                    {
+                                        <p class="gen-config-hint">@Loc[baseView.DescriptionKey]</p>
+                                    }
+                                }
+                                else
+                                {
+                                    <p class="gen-config-hint" style="color: var(--su-warning);">@Loc.Format("agent.chat_view_profile_base_missing", selectedProfile.BaseViewId)</p>
+                                }
                             }
+                            <p class="gen-config-hint"><a href="/chatviews">@Loc["agent.chat_view_profiles_manage"]</a></p>
                         </div>
                     </div>
 
@@ -697,16 +710,25 @@
 
     private List<ChatViewInfo> _chatViews = new();
 
-    /// <summary>当前选中的对话界面 Id；空表示使用默认界面。</summary>
-    string ChatViewId => agent?.ChatViewId ?? string.Empty;
+    private List<ChatViewProfile> _chatViewProfiles = new();
 
-    /// <summary>Agent 指定了但未注册的界面 Id（用于在选项中明确提示，而不是静默替换）。</summary>
-    private string? UnknownChatViewId =>
-        agent != null && !string.IsNullOrEmpty(agent.ChatViewId) && ChatViewRegistry.GetById(agent.ChatViewId) == null
-            ? agent.ChatViewId
+    /// <summary>当前选中的配置文件 Id；空表示使用默认配置文件。</summary>
+    string ChatViewProfileId => agent?.ChatViewProfileId ?? string.Empty;
+
+    /// <summary>Agent 指定了但未注册的配置文件 Id（用于在选项中明确提示，而不是静默替换）。</summary>
+    private string? UnknownChatViewProfileId =>
+        agent != null && !string.IsNullOrEmpty(agent.ChatViewProfileId)
+        && _chatViewProfiles.All(p => p.Id != agent.ChatViewProfileId)
+            ? agent.ChatViewProfileId
             : null;
 
-    private string? SelectedChatViewDescription => ChatViewRegistry.GetById(agent?.ChatViewId)?.DescriptionKey;
+    /// <summary>当前生效的配置文件（未指定或未知时展示默认配置文件）。</summary>
+    private ChatViewProfile? SelectedChatViewProfile =>
+        _chatViewProfiles.FirstOrDefault(p => p.Id == agent?.ChatViewProfileId)
+        ?? _chatViewProfiles.FirstOrDefault(p => p.Id == ChatViewProfile.DefaultId);
+
+    private ChatViewInfo? SelectedChatViewProfileBase =>
+        SelectedChatViewProfile is { } profile ? ChatViewRegistry.GetById(profile.BaseViewId) : null;
 
     private void LoadChatViews()
     {
@@ -715,14 +737,24 @@
         {
             logger.LogError("[AgentPage] 未发现任何对话界面实现，聊天页将无法渲染对话区。");
         }
+
+        try
+        {
+            _chatViewProfiles = ChatViewProfiles.GetAll().ToList();
+        }
+        catch (Exception ex)
+        {
+            _chatViewProfiles = new();
+            logger.LogError(ex, "[AgentPage] 读取对话界面配置文件失败。");
+        }
     }
 
-    void OnChatViewChanged(ChangeEventArgs e)
+    void OnChatViewProfileChanged(ChangeEventArgs e)
     {
         if (agent == null) return;
 
         var value = e.Value?.ToString();
-        agent.ChatViewId = string.IsNullOrWhiteSpace(value) ? null : value;
+        agent.ChatViewProfileId = string.IsNullOrWhiteSpace(value) ? null : value;
         agent.Save(kvDataService);
     }
     #endregion

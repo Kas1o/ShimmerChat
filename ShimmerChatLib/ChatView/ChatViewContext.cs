@@ -25,6 +25,23 @@ namespace ShimmerChatLib.ChatView
 		/// <summary>当前 Agent（与宿主同一实例）。</summary>
 		public required Agent Agent { get; init; }
 
+		/// <summary>当前生效的对话界面配置文件（可能是回退后的默认配置文件）。</summary>
+		public required ChatViewProfile Profile { get; init; }
+
+		/// <summary>
+		/// 当前配置文件按基底界面声明的 <see cref="ChatViewInfo.ConfigType"/> 反序列化出的强类型配置。
+		/// </summary>
+		public required IChatViewConfig Config { get; init; }
+
+		/// <summary>按类型取得配置；类型不符说明宿主传参违约，显式抛出。</summary>
+		public TConfig GetConfig<TConfig>() where TConfig : class, IChatViewConfig
+		{
+			if (Config is TConfig typed) return typed;
+			throw new InvalidOperationException(
+				$"Chat view context expected config {typeof(TConfig).FullName} " +
+				$"but received {(Config == null ? "null" : Config.GetType().FullName)}.");
+		}
+
 		/// <summary>当前对话的活动路径（即 <see cref="Chat"/>.Messages）；隐藏分支不在这里。</summary>
 		public IReadOnlyList<Message> Messages => Chat.Messages;
 
@@ -57,7 +74,7 @@ namespace ShimmerChatLib.ChatView
 		public required Func<Message, Task> DeleteMessageAsync { get; init; }
 
 		/// <summary>
-		/// 删除一组消息（例如删除聚合界面的整个回合块）。
+		/// 删除一组消息（例如删除聚合工具调用回合的整个回合块）。
 		/// 可选能力：为 <c>null</c> 时界面应逐条调用 <see cref="DeleteMessageAsync"/> 回退。
 		/// </summary>
 		public Func<IReadOnlyList<Message>, Task>? DeleteMessagesAsync { get; init; }

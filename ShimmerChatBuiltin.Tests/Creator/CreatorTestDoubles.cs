@@ -108,6 +108,39 @@ internal static class CreatorTestDoubles
             => Views.FirstOrDefault(v => v.IsDefault) ?? Views.FirstOrDefault();
     }
 
+    /// <summary>对话界面配置文件服务桩：Creator 工具只用它列出 / 校验配置文件 Id。</summary>
+    internal sealed class StubChatViewProfileService : IChatViewProfileService
+    {
+        public List<ChatViewProfile> Profiles { get; } = new();
+
+        public IReadOnlyList<ChatViewProfile> GetAll() => Profiles;
+
+        public ChatViewProfile? GetById(string? id)
+            => string.IsNullOrWhiteSpace(id) ? null : Profiles.FirstOrDefault(p => p.Id == id);
+
+        public ChatViewProfileResult Create(string name, string baseViewId)
+            => throw new NotSupportedException();
+
+        public ChatViewProfileResult Clone(string sourceProfileId, string name)
+            => throw new NotSupportedException();
+
+        public ChatViewProfileResult Update(ChatViewProfile profile)
+            => throw new NotSupportedException();
+
+        public ChatViewProfileResult Delete(string profileId)
+            => throw new NotSupportedException();
+
+        public ResolvedChatView ResolveForAgent(Agent agent) => Resolve(agent.ChatViewProfileId);
+
+        public ResolvedChatView Resolve(string? profileId)
+        {
+            var profile = GetById(profileId)
+                ?? Profiles.FirstOrDefault(p => p.Id == ChatViewProfile.DefaultId)
+                ?? new ChatViewProfile { Id = ChatViewProfile.DefaultId, Name = "Default", BaseViewId = "standard" };
+            return new ResolvedChatView(profile, null, new EmptyChatViewConfig(), ChatViewResolutionIssue.None, null);
+        }
+    }
+
     /// <summary>构建一个最小可用的 PersistentEnv；services 可为 null（模拟无宿主服务的上下文）。</summary>
     internal static PersistentEnv Env(
         IKVDataService? kv = null,

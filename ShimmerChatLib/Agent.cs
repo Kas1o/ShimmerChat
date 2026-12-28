@@ -99,10 +99,22 @@ namespace ShimmerChatLib
         public string? RenderModifierTreeJson { get; set; }
 
         /// <summary>
-        /// 此智能体使用的对话界面 Id（<see cref="ShimmerChatLib.ChatView.ChatViewAttribute.Id"/>）。
-        /// null / 空表示使用默认对话界面。
+        /// 此智能体使用的对话界面配置文件 Id（<see cref="ShimmerChatLib.ChatView.ChatViewProfile.Id"/>）。
+        /// null / 空表示使用默认配置文件。
         /// </summary>
+        public string? ChatViewProfileId { get; set; }
+
+        /// <summary>
+        /// 旧版对话界面 Id。仅为读取旧数据保留，**不参与解析也不迁移**：
+        /// Agent 一律通过 <see cref="ChatViewProfileId"/> 选择配置文件，未指定即默认配置文件。
+        /// 任意一次保存都会把该字段从存储中移除。
+        /// </summary>
+        [Obsolete("对话界面已改为配置文件选择，请使用 ChatViewProfileId；旧的 ChatViewId 会被忽略。")]
+        [JsonProperty("ChatViewId")]
         public string? ChatViewId { get; set; }
+
+        /// <inheritdoc cref="ChatViewId"/>
+        public bool ShouldSerializeChatViewId() => false;
 
         /// <summary>
         /// 仅用户可见的介绍文本

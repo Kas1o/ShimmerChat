@@ -616,15 +616,52 @@ if (PanelContext is LiveAgentPanelContext live)
 ### 对话界面（IChatView）
 
 面板挂在聊天页的侧栏，而**对话界面**替换的是聊天页的消息区与输入区本身。
-实现 `IChatView` 的组件会在插件加载时被自动发现，并出现在 Agent 设置页的「对话界面」选择列表中，
-由 `Agent.ChatViewId` 持久化选择（为空表示使用默认界面）。
+实现 `IChatView` 的组件会在插件加载时被自动发现，可作为**对话界面配置文件**的基底；
+Agent 设置页只选择配置文件（`Agent.ChatViewProfileId`，为空使用默认配置文件）。
+每个可用的对话界面必须在 `[ChatView]` 上同时声明 `ConfigType`（实现 `IChatViewConfig`）
+与 `EditorType`（继承 `ChatViewConfigEditorBase`），宿主据此保存 / 编辑强类型选项。
+完整设计见 [对话界面配置文件系统](ChatViewSystem.md)。
+
+1. 配置类型：随配置文件以 JSON 持久化，必须实现 `IChatViewConfig` 且有无参构造函数。
+
+```csharp
+public sealed class MyViewConfig : IChatViewConfig
+{
+    public bool Compact { get; set; }
+}
+```
+
+2. 配置编辑器：宿主传入 `Config` / `OnConfigChanged`，每次修改后回传完整配置。
+
+```razor
+@inherits ChatViewConfigEditorBase
+@inject ILocService Loc
+@{
+    var config = TypedConfig<MyViewConfig>();
+}
+<label>
+    <input type="checkbox" checked="@config.Compact" @onchange="OnCompactChanged" />
+    @Loc["chatview.my.compact"]
+</label>
+@code {
+    private async Task OnCompactChanged(ChangeEventArgs e)
+    {
+        TypedConfig<MyViewConfig>().Compact = e.Value is true;
+        await NotifyConfigChangedAsync();
+    }
+}
+```
+
+3. 对话界面：在 `[ChatView]` 上声明基底 Id、配置类型与编辑器类型。
 
 ```razor
 @implements IChatView
-@attribute [ChatView("my.view", "chatview.my", DescriptionKey = "chatview.my.desc")]
+@attribute [ChatView("my.view", "chatview.my", DescriptionKey = "chatview.my.desc",
+    ConfigType = typeof(MyViewConfig), EditorType = typeof(MyViewConfigEditor))]
 
 @* 宿主只注入 Context 一个参数；推荐复用内置外壳（顶栏及对话标题重命名、消息区、输入区、滚动跟随、图像点选 / 拖入 / 粘贴） *@
 <ChatViewShell ViewContext="Context">
+    @{ var config = Context.GetConfig<MyViewConfig>(); }
     @foreach (var message in Context.Messages)
     {
         @* 自己的消息渲染 *@
@@ -641,6 +678,7 @@ if (PanelContext is LiveAgentPanelContext live)
 | 成员 | 说明 |
 |------|------|
 | `Chat` / `Agent` / `Messages` | 与宿主同一实例的活对象；`Messages` 是当前活动路径，完整树用 `Chat.AllMessages` |
+| `Profile` / `Config` | 当前生效的配置文件（含 Id / Name / BaseViewId）与按 `ConfigType` 反序列化出的强类型配置；`GetConfig<TConfig>()` 按类型取得配置，类型不符显式抛出 |
 | `GetSiblingMessages` / `GetSiblingIndex` | 同父分支组与当前消息在其中的位置（分支导航） |
 | `SelectBranchAsync(message)` | 切换到指定同级分支，重建活动路径并持久化 |
 | `SaveEditAsBranchAsync(message, content, thinking)` | 可选：把编辑后的正文与思考保存为新的同级分支（版本）并选中，原消息不变；返回 `MessageEditResult`（含集中定义的错误码），失败时界面必须提示用户。为 `null` 时界面不显示该入口 |
@@ -660,9 +698,10 @@ if (PanelContext is LiveAgentPanelContext live)
 注意：
 
 - 组件必须声明 `[Parameter] ChatViewContext Context`，且不要声明其它 `[Parameter]`——宿主只传这一个。
-- `Id` 是持久化标识，已发布的界面不要修改它；重命名组件类型不影响它。
-- 声明 `IsDefault = true` 的界面会成为「未指定界面」时的默认界面（仅应有一个）。
-- 界面指定的 `Id` 未注册时（例如插件被移除），宿主会回退到默认界面并显示警告、记录错误日志。
+- `Id` 是持久化标识，已发布的界面不要修改它；配置文件通过 `BaseViewId` 引用它，重命名组件类型不影响它。
+- 声明 `IsDefault = true` 的界面会成为首次创建默认配置文件时的基底（仅应有一个）。
+- `ConfigType` / `EditorType` 必须成对声明；配置类型必须是实现 `IChatViewConfig` 且有公共无参构造函数的非抽象类，编辑器必须继承 `ChatViewConfigEditorBase` 且非抽象。只声明一个或类型非法会在扫描时记录错误并跳过该界面。二者都缺省的旧插件界面为兼容仍会加载，但以只读空配置（`EmptyChatViewConfig` + `EmptyChatViewConfigEditor`）运行并记录告警。
+- Agent 引用的配置文件不存在、基底界面 `Id` 未注册（例如插件被移除）或配置 JSON 非法时，宿主会显式回退到默认配置文件 / 默认配置，在聊天页显示警告并记录日志；不会静默当成成功。
 - 消息的 Markdown→HTML 渲染仍走 `IMessageDisplayService`（可注入），与渲染修改管线保持独立。
 - 复用 `ChatViewShell` 时，消息正文（`.chat-msg-body`）内的图片会等比缩放到气泡宽度以内，超宽表格与行间公式在各自容器里横向滚动；渲染管线产出的任意 HTML 都不会撑破气泡。
 - 滚动跟随状态由 `ChatViewShell` 的 JS 侧监听维护：只有「跟随 / 不跟随」翻转时才回调 .NET 触发重渲染，
@@ -675,13 +714,13 @@ if (PanelContext is LiveAgentPanelContext live)
 - 折叠区域（`<details>`）的展开状态必须由界面自己持有：不要直接把 `open` 绑到 `IsGenerating()` 这类会在回合中途翻转的值。
   工具执行 / 后处理 / 等待回答期间单条消息已经结束生成，但回合仍在进行，折叠区域应保持展开；
   用户手动开合后以用户的选择为准（推荐 `open` 属性 + `@onclick:preventDefault` 自行切换，避免 `ontoggle` 与重渲染互相覆盖）。
-  内置聚合界面即按此规则处理「工具调用活动」块。
+  内置标准界面的「聚合工具调用」模式即按此规则处理「工具调用活动」块。
 - 生成中的视觉反馈跟随 `Message.GenerationTarget`（`Thinking` / `Content` / `ToolCall`）：由宿主在流式增量到达时
   按最后发生变化的区域更新，退出首次生成时自动清空。内置界面据此在思维链标题旁与正文末尾输出 `.chat-stream-wave`
   波点（正文末尾额外带 `.chat-stream-tail`），不再给思维链或正文叠加扫光带；`.chat-stream-target` 扫光带只用于工具调用区域，
   也不再在正文中输出独立一行的光标或「生成中」文字；`ChatViewShell` 已提供对应基础样式。
 - `Sender.System` 的消息由内置界面统一渲染为 `.chat-msg-system` 卡片（标签取 `msg.system`），与 AI / 用户气泡区分。
-- 内置聚合界面的回合固定横向填满消息列，整块操作（重新生成 / 复制整块 / 删除整块）位于回合头部，
+- 内置标准界面在 `ToolCallDisplayMode = Aggregated` 时，回合固定横向填满消息列，整块操作（重新生成 / 复制整块 / 删除整块）位于回合头部，
   分段内的操作条默认收起、悬停或聚焦时显示。
 
 ### 首页 Widget（IHomeWidget）

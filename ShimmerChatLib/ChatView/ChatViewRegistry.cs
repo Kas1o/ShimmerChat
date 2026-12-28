@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using ShimmerChatLib.Components;
 using ShimmerChatLib.Interface;
 
 namespace ShimmerChatLib.ChatView
@@ -18,7 +19,9 @@ namespace ShimmerChatLib.ChatView
 		string Icon,
 		int Order,
 		bool IsDefault,
-		Type ComponentType
+		Type ComponentType,
+		Type ConfigType,
+		Type EditorType
 	);
 
 	/// <summary>
@@ -109,6 +112,50 @@ namespace ShimmerChatLib.ChatView
 						continue;
 					}
 
+					var configType = attribute.ConfigType;
+					var editorType = attribute.EditorType;
+					if (configType == null && editorType == null)
+					{
+						// 兼容未声明配置契约的旧插件界面：仍然存在，但显式记录降级并使用只读空配置。
+						logger.LogWarning(
+							"对话界面 {TypeName}（{ViewId}）未声明 ConfigType / EditorType，按无选项界面加载。",
+							type.FullName, attribute.Id);
+						configType = typeof(EmptyChatViewConfig);
+						editorType = typeof(EmptyChatViewConfigEditor);
+					}
+					else if (configType == null || editorType == null)
+					{
+						logger.LogError(
+							"对话界面 {TypeName}（{ViewId}）必须同时声明 ConfigType 与 EditorType，已跳过。",
+							type.FullName, attribute.Id);
+						continue;
+					}
+					else
+					{
+						if (!typeof(IChatViewConfig).IsAssignableFrom(configType)
+							|| configType.IsAbstract
+							|| configType.IsInterface
+							|| configType.GetConstructor(Type.EmptyTypes) == null)
+						{
+							logger.LogError(
+								"对话界面 {TypeName}（{ViewId}）声明的 ConfigType {ConfigType} 必须是实现 " +
+								"IChatViewConfig 且有无参构造函数的非抽象类，已跳过。",
+								type.FullName, attribute.Id, configType.FullName);
+							continue;
+						}
+
+						if (!typeof(ChatViewConfigEditorBase).IsAssignableFrom(editorType)
+							|| editorType.IsAbstract
+							|| editorType.IsInterface)
+						{
+							logger.LogError(
+								"对话界面 {TypeName}（{ViewId}）声明的 EditorType {EditorType} 必须继承 " +
+								"ChatViewConfigEditorBase 且为非抽象组件，已跳过。",
+								type.FullName, attribute.Id, editorType.FullName);
+							continue;
+						}
+					}
+
 					result.Add(new ChatViewInfo(
 						attribute.Id,
 						attribute.NameKey,
@@ -116,7 +163,9 @@ namespace ShimmerChatLib.ChatView
 						attribute.Icon,
 						attribute.Order,
 						attribute.IsDefault,
-						type));
+						type,
+						configType,
+						editorType));
 				}
 				catch (Exception ex)
 				{

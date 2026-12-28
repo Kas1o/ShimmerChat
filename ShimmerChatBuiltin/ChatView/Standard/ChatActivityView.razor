@@ -25,7 +25,10 @@
 	<div class="chat-activity-body">
 		@foreach (var interaction in Block.Interactions)
 		{
-			<ChatToolInteractionView Context="Context" Interaction="interaction" />
+			<ChatToolInteractionView Context="Context" Interaction="interaction"
+				ThinkingExpandedByDefault="ThinkingExpandedByDefault"
+				ToolCallExpandedByDefault="ToolCallExpandedByDefault"
+				ToolResultExpandedByDefault="ToolResultExpandedByDefault" />
 		}
 	</div>
 </details>
@@ -41,6 +44,15 @@
 	/// </summary>
 	[Parameter] public bool IsActiveTurn { get; set; }
 
+	/// <summary>配置文件里的「工具调用默认展开」选项；历史回合也可据此默认展开。</summary>
+	[Parameter] public bool ExpandedByDefault { get; set; }
+
+	[Parameter] public bool ThinkingExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolCallExpandedByDefault { get; set; }
+
+	[Parameter] public bool ToolResultExpandedByDefault { get; set; }
+
 	private bool _open;
 	private bool _userToggled;
 
@@ -55,9 +67,9 @@
 	protected override void OnParametersSet()
 	{
 		// 回合进行中默认展开（不只看 Block.IsOpen：单条消息在工具执行期间已结束生成），
-		// 回合结束后回到默认折叠。用户手动开合后不再自动覆盖。
+		// 历史回合按配置文件的「工具调用默认展开」选项决定。用户手动开合后不再自动覆盖。
 		if (!_userToggled)
-			_open = Block.IsOpen || IsActiveTurn;
+			_open = Block.IsOpen || IsActiveTurn || ExpandedByDefault;
 	}
 
 	private void Toggle()

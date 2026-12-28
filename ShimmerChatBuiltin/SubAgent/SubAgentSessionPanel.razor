@@ -677,8 +677,8 @@
     private DateTime? _lastChangeAt;
 
     /// <summary>
-    /// 思考块是否默认折叠：与主聊天共用「思考折叠」设置（<c>App/thinking_collapsed</c>，缺省折叠）。
-    /// 只在初始化时读一次，避免每条消息都查一次 KV 存储。
+    /// 子代理会话面板的思考块固定默认折叠；主聊天界面的默认展开已移动到
+    /// 对应对话界面配置文件的选项中，不再读取旧的全局 KV 开关。
     /// </summary>
     private bool _thinkingCollapsed = true;
 
@@ -698,13 +698,8 @@
 
     protected override void OnInitialized()
     {
-        _thinkingCollapsed = ReadThinkingCollapsed();
         RefreshCore(forceDetailReload: false, forceRender: true);
     }
-
-    /// <summary>读取主聊天界面的「思考折叠」设置；未设置或值非法时按折叠处理。</summary>
-    private bool ReadThinkingCollapsed()
-        => !bool.TryParse(KVData.Read("App", "thinking_collapsed"), out var collapsed) || collapsed;
 
     /// <summary>思考内容走与主聊天相同的渲染管线，位置标记为 Thinking。</summary>
     private MarkupString RenderThinking(string thinking)

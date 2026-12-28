@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using SharperLLM.API;
 using SharperLLM.Util;
-using ShimmerChatBuiltin.ChatView.Aggregated;
 using ShimmerChatBuiltin.ChatView.Standard;
 using ShimmerChatLib;
 using ShimmerChatLib.ChatView;
@@ -65,25 +64,49 @@ public class ChatViewRenderTests
         return chat;
     }
 
-    private static ChatViewContext BuildContext(Chat chat, bool isGenerating = false) => new()
+    private static ChatViewContext BuildContext(
+        Chat chat, bool isGenerating = false, StandardChatViewConfig? viewConfig = null)
     {
-        Chat = chat,
-        Agent = Agent.Create("TestAgent", "intro"),
-        IsGenerating = () => isGenerating,
-        GenerationPhase = () => null,
-        SendAsync = _ => Task.CompletedTask,
-        SendWithImagesAsync = (_, _) => Task.CompletedTask,
-        StopGenerationAsync = () => Task.CompletedTask,
-        DeleteMessageAsync = _ => Task.CompletedTask,
-        DeleteMessagesFromAsync = _ => Task.CompletedTask,
-        RegenerateFromAsync = _ => Task.CompletedTask,
-        SelectBranchAsync = _ => Task.CompletedTask,
-        ContinueFromAsync = _ => Task.CompletedTask,
-        RenameAsync = _ => Task.FromResult(true),
-        MarkDirty = () => { },
-        RequestRefreshAsync = () => Task.CompletedTask,
-        NavigateBackAsync = () => Task.CompletedTask
-    };
+        var config = viewConfig ?? new StandardChatViewConfig();
+        return new ChatViewContext
+        {
+            Chat = chat,
+            Agent = Agent.Create("TestAgent", "intro"),
+            Profile = new ChatViewProfile
+            {
+                Id = ChatViewProfile.DefaultId,
+                Name = "Default",
+                BaseViewId = "standard",
+                ConfigJson = ChatViewConfigCodec.Serialize(config)
+            },
+            Config = config,
+            IsGenerating = () => isGenerating,
+            GenerationPhase = () => null,
+            SendAsync = _ => Task.CompletedTask,
+            SendWithImagesAsync = (_, _) => Task.CompletedTask,
+            StopGenerationAsync = () => Task.CompletedTask,
+            DeleteMessageAsync = _ => Task.CompletedTask,
+            DeleteMessagesFromAsync = _ => Task.CompletedTask,
+            RegenerateFromAsync = _ => Task.CompletedTask,
+            SelectBranchAsync = _ => Task.CompletedTask,
+            ContinueFromAsync = _ => Task.CompletedTask,
+            RenameAsync = _ => Task.FromResult(true),
+            MarkDirty = () => { },
+            RequestRefreshAsync = () => Task.CompletedTask,
+            NavigateBackAsync = () => Task.CompletedTask
+        };
+    }
+
+    private static StandardChatViewConfig AggregatedViewConfig(
+        bool expandThinking = false,
+        bool expandToolCalls = false,
+        bool expandToolResults = false) => new()
+        {
+            ToolCallDisplayMode = StandardToolCallDisplayMode.Aggregated,
+            ThinkingExpandedByDefault = expandThinking,
+            ToolCallExpandedByDefault = expandToolCalls,
+            ToolResultExpandedByDefault = expandToolResults
+        };
 
     /// <summary>聚合场景：一个回合经过两次「无输出」工具调用后给出最终回答。</summary>
     private static Chat BuildToolLoopChat() => BuildChat(
@@ -180,9 +203,10 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task AggregatedChatView_MergesToolLoopIntoOneBubbleWithCollapsedActivity()
+    public async Task StandardChatView_AggregatedToolCalls_MergesToolLoopIntoOneBubbleWithCollapsedActivity()
     {
-        var html = await RenderAsync<AggregatedChatView>(BuildContext(BuildToolLoopChat()));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildToolLoopChat(), viewConfig: AggregatedViewConfig()));
 
         // 用户消息仍然独立显示，整个工具调用循环合并为一个回合气泡
         CountOccurrences(html, "chat-msg chat-msg-user").Should().Be(1);
@@ -207,18 +231,18 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task AggregatedChatView_KeepsActivityOpenWhileTheTurnIsActive()
+    public async Task StandardChatView_AggregatedToolCalls_KeepsActivityOpenWhileTheTurnIsActive()
     {
         // 工具执行 / 后处理 / 等待用户回答期间，单条消息已经结束生成（全部为 Completed），
         // 但整个回合仍在进行；活动块必须保持展开，否则每轮工具调用结束都会把它收起来。
-        var html = await RenderAsync<AggregatedChatView>(
-            BuildContext(BuildToolLoopChat(), isGenerating: true));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildToolLoopChat(), isGenerating: true, viewConfig: AggregatedViewConfig()));
 
         CountOccurrences(html, "<details class=\"chat-activity\" open>").Should().Be(1);
     }
 
     [Fact]
-    public async Task AggregatedChatView_OnlyTheActiveTurnKeepsItsActivityOpen()
+    public async Task StandardChatView_AggregatedToolCalls_OnlyTheActiveTurnKeepsItsActivityOpen()
     {
         // 两个已完成的历史回合：生成中的只有最后一个回合，前面的历史回合仍默认折叠。
         var chat = BuildChat(
@@ -231,14 +255,15 @@ public class ChatViewRenderTests
             ToolResultMessage("body two", "c2"),
             AssistantMessage("answer two"));
 
-        var html = await RenderAsync<AggregatedChatView>(BuildContext(chat, isGenerating: true));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(chat, isGenerating: true, viewConfig: AggregatedViewConfig()));
 
         CountOccurrences(html, "<details class=\"chat-activity\">").Should().Be(1);
         CountOccurrences(html, "<details class=\"chat-activity\" open>").Should().Be(1);
     }
 
     [Fact]
-    public async Task AggregatedChatView_MovesToolCallsOfATextMessageIntoTheActivityBelow()
+    public async Task StandardChatView_AggregatedToolCalls_MovesToolCallsOfATextMessageIntoTheActivityBelow()
     {
         // mes1{正文 + 工具调用} mes2{工具结果} mes3{工具调用} mes4{工具结果} mes5{正文}
         var chat = BuildChat(
@@ -249,7 +274,8 @@ public class ChatViewRenderTests
             ToolResultMessage("grep body", "c2"),
             AssistantMessage("final answer"));
 
-        var html = await RenderAsync<AggregatedChatView>(BuildContext(chat));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(chat, viewConfig: AggregatedViewConfig()));
 
         CountOccurrences(html, "chat-turn\"").Should().Be(1);
         CountOccurrences(html, "<details class=\"chat-activity\">").Should().Be(1);
@@ -291,12 +317,13 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task ChatViewShell_ShowsChatTitleInAggregatedViewTopbar()
+    public async Task StandardChatView_AggregatedToolCalls_ShowsChatTitleInTopbar()
     {
         var chat = BuildChat(UserMessage("ask"), AssistantMessage("answer"));
         chat.Name = "Aggregated Chat";
 
-        var html = await RenderAsync<AggregatedChatView>(BuildContext(chat));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(chat, viewConfig: AggregatedViewConfig()));
 
         html.Should().Contain("Aggregated Chat");
     }
@@ -325,16 +352,18 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task AggregatedChatView_RendersAttachedImagesOfUserMessages()
+    public async Task StandardChatView_AggregatedToolCalls_RendersAttachedImagesOfUserMessages()
     {
-        var html = await RenderAsync<AggregatedChatView>(
-            BuildContext(BuildChat(UserMessageWithImages("look at this", 1), AssistantMessage("nice"))));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(
+                BuildChat(UserMessageWithImages("look at this", 1), AssistantMessage("nice")),
+                viewConfig: AggregatedViewConfig()));
 
         CountOccurrences(html, "class=\"chat-msg-image\"").Should().Be(1);
     }
 
     [Fact]
-    public async Task AggregatedChatView_SplitsOnUserMessages()
+    public async Task StandardChatView_AggregatedToolCalls_SplitsOnUserMessages()
     {
         var chat = BuildChat(
             UserMessage("first"),
@@ -342,7 +371,8 @@ public class ChatViewRenderTests
             UserMessage("second"),
             AssistantMessage("answer two"));
 
-        var html = await RenderAsync<AggregatedChatView>(BuildContext(chat));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(chat, viewConfig: AggregatedViewConfig()));
 
         CountOccurrences(html, "chat-msg chat-msg-user").Should().Be(2);
         CountOccurrences(html, "chat-turn\"").Should().Be(2);
@@ -423,7 +453,7 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task AggregatedChatView_RendersSystemMessageWithDedicatedStyle()
+    public async Task StandardChatView_AggregatedToolCalls_RendersSystemMessageWithDedicatedStyle()
     {
         var system = new Message
         {
@@ -432,8 +462,10 @@ public class ChatViewRenderTests
             Content = "archived by system"
         };
 
-        var html = await RenderAsync<AggregatedChatView>(
-            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("answer"), system)));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(
+                BuildChat(UserMessage("ask"), AssistantMessage("answer"), system),
+                viewConfig: AggregatedViewConfig()));
 
         html.Should().Contain("chat-msg chat-msg-system");
         html.Should().Contain("msg.system");
@@ -526,11 +558,12 @@ public class ChatViewRenderTests
     }
 
     [Fact]
-    public async Task AggregatedChatView_StreamingToolCallAnimatesActivityInsteadOfLegacyIndicator()
+    public async Task StandardChatView_AggregatedToolCalls_StreamingToolCallAnimatesActivityInsteadOfLegacyIndicator()
     {
         var message = StreamingAssistant(MessageGenerationTarget.ToolCall, includeContent: false);
-        var html = await RenderAsync<AggregatedChatView>(
-            BuildContext(BuildChat(UserMessage("ask"), message), isGenerating: true));
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), message), isGenerating: true,
+                viewConfig: AggregatedViewConfig()));
 
         html.Should().NotContain("chat-msg-cursor");
         html.Should().NotContain("chat-msg-streaming");
@@ -541,5 +574,41 @@ public class ChatViewRenderTests
 
         // 回合仍在生成时，整块的重新生成应保持隐藏（避免中途触发）
         html.Should().NotContain("chatview.agg.regenerate");
+    }
+
+    [Fact]
+    public async Task StandardChatView_ProfileOptions_ControlDefaultExpansion()
+    {
+        var message = AssistantMessage("answer", ("c1", "read_file"));
+        message.Thinking = "thinking body";
+        var chat = BuildChat(UserMessage("ask"), message, ToolResultMessage("file body", "c1"));
+
+        var collapsed = await RenderAsync<StandardChatView>(BuildContext(chat));
+        collapsed.Should().Contain("<details class=\"chat-msg-thinking\">");
+        collapsed.Should().Contain("<details class=\"chat-msg-tool-result\">");
+        collapsed.Should().Contain("<details class=\"tc-item\">");
+
+        var expandedConfig = new StandardChatViewConfig
+        {
+            ThinkingExpandedByDefault = true,
+            ToolCallExpandedByDefault = true,
+            ToolResultExpandedByDefault = true,
+            ToolCallDisplayMode = StandardToolCallDisplayMode.Normal
+        };
+        var expanded = await RenderAsync<StandardChatView>(
+            BuildContext(chat, viewConfig: expandedConfig));
+        expanded.Should().Contain("<details class=\"chat-msg-thinking\" open>");
+        expanded.Should().Contain("<details class=\"chat-msg-tool-result\" open>");
+        expanded.Should().Contain("<details class=\"tc-item\" open>");
+    }
+
+    [Fact]
+    public async Task StandardChatView_AggregatedToolCalls_DefaultExpansionOptionOpensHistoricalActivity()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildToolLoopChat(), viewConfig: AggregatedViewConfig(expandToolCalls: true)));
+
+        CountOccurrences(html, "<details class=\"chat-activity\" open>").Should().Be(1);
+        html.Should().Contain("final answer");
     }
 }

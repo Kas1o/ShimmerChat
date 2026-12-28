@@ -10,7 +10,7 @@
 
 | 工具名 | 本地化 Key | 作用 | 关键参数 |
 |--------|------------|------|----------|
-| `creator_agent` | `tool.creator_agent` | 新建 / 列出 / 查看 / 修改 / 删除智能体，读写其三条私有管线树 | `action`（必填）、`agent_id`、`name`、`user_intro`、`greeting`、`alternative_greetings`、`tags`、`chat_view_id`、`pipeline`、`tree_json` |
+| `creator_agent` | `tool.creator_agent` | 新建 / 列出 / 查看 / 修改 / 删除智能体，读写其三条私有管线树 | `action`（必填）、`agent_id`、`name`、`user_intro`、`greeting`、`alternative_greetings`、`tags`、`chat_view_profile_id`、`pipeline`、`tree_json` |
 | `creator_node_catalog` | `tool.creator_node_catalog` | 列出所有管线节点类型及其属性元数据；列出已注册工具 | `action`（必填）、`pipeline` |
 | `creator_preset` | `tool.creator_preset` | 列出 / 查看 / 新建 / 修改 / 删除三条管线的预设 | `action`（必填）、`pipeline`、`preset_id`、`name`、`root_node_json`、`pinned` |
 
@@ -30,14 +30,15 @@
 
 | 动作 | 参数 | 说明 |
 |------|------|------|
-| `list` | — | 全部智能体：`agent_id`、`name`、`tags`、`chat_view_id`、`chat_count`、三条管线是否有私有树。注册表里加载失败的记录进 `unreadable`，不隐藏 |
+| `list` | — | 全部智能体：`agent_id`、`name`、`tags`、`chat_view_profile_id`、`chat_count`、三条管线是否有私有树。注册表里加载失败的记录进 `unreadable`，不隐藏 |
 | `get` | `agent_id` | 单个智能体完整设置（不含树 JSON）；含 `avatar_path` / `background_path`（相对 `UserUploadImage` 的路径，null 表示无图） |
 | `create` | `name`（必填）、`user_intro`、`greeting`、`alternative_greetings`、`tags`、`avatar_path`、`background_path` | 经 `Agent.Create` + `Save` + `AddAgentToAll`，返回新 `agent_id` |
-| `update` | `agent_id` + 任意字段 | **只改参数里显式出现的字段**；显式 `null` 清空 `greeting` / `chat_view_id` / 图像路径 |
+| `update` | `agent_id` + 任意字段 | **只改参数里显式出现的字段**；显式 `null` 清空 `greeting` / `chat_view_profile_id` / 图像路径 |
 | `delete` | `agent_id` | 从 `__AllAgents__` 注册表移除，记录与对话保留（与 UI 删除语义一致，建议先与用户确认） |
 | `get_pipeline` | `agent_id`、`pipeline` | 原样返回私有树 JSON；未配置时返回 `tree_json: null` 与说明 |
 | `set_pipeline` | `agent_id`、`pipeline`、`tree_json` | 校验后写入；`""` / `"{}"` 表示清除（回退全局 / 默认管线） |
-| `list_chat_views` | — | 已注册对话界面，供 `chat_view_id` 选择 |
+| `list_chat_views` | — | 已注册的基底对话界面（含 `config_type` / `editor_type`），供创建配置文件时选择基底 |
+| `list_chat_view_profiles` | — | 已注册的对话界面配置文件（`id`、`name`、`base_view_id`、`is_default`），供 `chat_view_profile_id` 选择 |
 
 ### 2.2 契约要点
 
@@ -48,8 +49,10 @@
   表现为「工具说改了但没生效」。写穿只覆盖工具管理的那组字段。
 - **删除自我保护**：拒绝删除当前会话所属的智能体（`TOOL_PROTECTED_TARGET`），
   让用户从智能体列表页操作。
-- **`chat_view_id` 校验**：宿主界面注册表（`IChatViewRegistry`）可用时拒绝未注册 Id
-  并列出可用值；注册表不可用（无宿主服务）时按原样接受，由宿主显示期做显式回退 + 告警。
+- **`chat_view_profile_id` 校验**：读取宿主配置文件服务（`IChatViewProfileService`）校验
+  `chat_view_profile_id`，未注册时返回 `TOOL_INVALID_ARGUMENTS` 并列出可用配置文件 Id；
+  宿主服务不可用或存储损坏时显式失败（`HOST_SERVICE_UNAVAILABLE` / `SERVICE_ERROR`），
+  不再按原样接受。旧的 `chat_view_id` 参数已移除，Agent 只选择配置文件。
 - **图像路径写入**：`create` / `update` 接受 `avatar_path` / `background_path`，
   值可以是相对 `UserUploadImage` 的路径（如 `avatar.png`），也可以是 `/userimages/...` 链接。
   目标文件必须已存在；绝对路径、盘符、`..` 与不存在的文件返回 `TOOL_INVALID_ARGUMENTS`，

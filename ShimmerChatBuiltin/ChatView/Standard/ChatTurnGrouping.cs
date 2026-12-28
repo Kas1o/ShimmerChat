@@ -1,6 +1,6 @@
 using ShimmerChatLib;
 
-namespace ShimmerChatBuiltin.ChatView.Aggregated;
+namespace ShimmerChatBuiltin.ChatView.Standard;
 
 /// <summary>工具结果消息，以及由工具调用 Id 反查出的工具名（查不到为 null）。</summary>
 public sealed record ChatToolResult(Message Message, string? ToolName);
@@ -60,7 +60,7 @@ public sealed record ChatToolActivityBlock : ChatTurnBlock
 }
 
 /// <summary>
-/// 聚合界面的显示单元：连续的 AI / 工具结果消息合并为一个回合，其余消息各自独立显示。
+/// 标准界面聚合工具调用模式下的显示单元：连续的 AI / 工具结果消息合并为一个回合，其余消息各自独立显示。
 /// </summary>
 public sealed record ChatDisplayUnit
 {
@@ -75,7 +75,7 @@ public sealed record ChatDisplayUnit
 }
 
 /// <summary>
-/// 聚合对话界面的分组规则（纯逻辑，便于测试）：
+/// 标准对话界面「聚合工具调用」模式的分组规则（纯逻辑，便于测试）：
 /// <list type="bullet">
 /// <item>连续的 AI / 工具结果消息合并成一个回合（一个气泡）。</item>
 /// <item>AI 消息的正文与它的工具调用<strong>分开显示</strong>：正文留在气泡里，

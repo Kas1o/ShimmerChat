@@ -1,0 +1,10 @@
+@using ShimmerChatLib.ChatView
+@inherits ChatViewConfigEditorBase
+@inject ILocService Loc
+
+@* 未声明配置类型的旧插件界面（或显式使用 EmptyChatViewConfig 的界面）使用只读空配置。 *@
+
+<div class="cfg-note">
+	<i class="bi bi-info-circle"></i>
+	<span>@Loc["chatview.config.no_options"]</span>
+</div>

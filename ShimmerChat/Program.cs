@@ -136,6 +136,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<GenerationProvider
 
 builder.Services.AddSingleton<IAgentMigrationService, AgentMigrationService>();
 builder.Services.AddSingleton<IChatViewRegistry, ChatViewRegistry>();
+builder.Services.AddSingleton<IChatViewProfileService, ChatViewProfileService>();
 builder.Services.AddSingleton<IHomeWidgetRegistry, HomeWidgetRegistry>();
 builder.Services.AddSingleton<IHomeWidgetLayoutService, HomeWidgetLayoutService>();
 builder.Services.AddSingleton<IChatCreationService, ChatCreationService>();

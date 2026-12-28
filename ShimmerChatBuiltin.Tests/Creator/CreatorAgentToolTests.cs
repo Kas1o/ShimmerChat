@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using ShimmerChatBuiltin.Creator;
 using ShimmerChatLib;
 using ShimmerChatLib.ChatView;
+using ShimmerChatLib.Components;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Interface;
 using ShimmerChatLib.Storage;
@@ -260,22 +261,46 @@ public class CreatorAgentToolTests
     }
 
     [Fact]
-    public async Task Update_UnknownChatView_FailsWithKnownIds()
+    public async Task Update_UnknownChatViewProfile_FailsWithKnownIds()
     {
         var agent = Agent.Create("Viewer", "");
         agent.Save(_kv);
 
-        var registry = new CreatorTestDoubles.StubChatViewRegistry();
-        registry.Views.Add(new ChatViewInfo("standard", "chatview.standard", null, "▤", 0, true, typeof(object)));
-        var tool = Tool(new CreatorTestDoubles.FakeServices().With<IChatViewRegistry>(registry));
+        var profiles = new CreatorTestDoubles.StubChatViewProfileService();
+        profiles.Profiles.Add(new ChatViewProfile
+        {
+            Id = "standard-profile", Name = "Standard", BaseViewId = "standard"
+        });
+        var tool = Tool(new CreatorTestDoubles.FakeServices().With<IChatViewProfileService>(profiles));
 
         var result = await tool.ExecuteAsync(
-            Invocation($$"""{"action":"update","agent_id":"{{agent.Guid}}","chat_view_id":"nope"}"""),
+            Invocation($$"""{"action":"update","agent_id":"{{agent.Guid}}","chat_view_profile_id":"nope"}"""),
             CancellationToken.None);
 
         result.Status.Should().Be(ToolResultStatus.Failed);
         result.ErrorCode.Should().Be(ToolErrorCodes.InvalidArguments);
-        result.ErrorMessage.Should().Contain("standard");
+        result.ErrorMessage.Should().Contain("standard-profile");
+    }
+
+    [Fact]
+    public async Task Update_KnownChatViewProfile_PersistsSelection()
+    {
+        var agent = Agent.Create("Viewer", "");
+        agent.Save(_kv);
+
+        var profiles = new CreatorTestDoubles.StubChatViewProfileService();
+        profiles.Profiles.Add(new ChatViewProfile
+        {
+            Id = "compact-profile", Name = "Compact", BaseViewId = "standard"
+        });
+        var tool = Tool(new CreatorTestDoubles.FakeServices().With<IChatViewProfileService>(profiles));
+
+        var result = await tool.ExecuteAsync(
+            Invocation($$"""{"action":"update","agent_id":"{{agent.Guid}}","chat_view_profile_id":"compact-profile"}"""),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        Agent.Load(agent.Guid, _kv).ChatViewProfileId.Should().Be("compact-profile");
     }
 
     [Fact]
@@ -536,8 +561,9 @@ public class CreatorAgentToolTests
     public async Task ListChatViews_ReturnsRegisteredViews()
     {
         var registry = new CreatorTestDoubles.StubChatViewRegistry();
-        registry.Views.Add(new ChatViewInfo("standard", "chatview.standard", "chatview.standard.desc", "▤", 0, true, typeof(object)));
-        registry.Views.Add(new ChatViewInfo("aggregated", "chatview.aggregated", null, "▥", 1, false, typeof(object)));
+        registry.Views.Add(new ChatViewInfo(
+            "standard", "chatview.standard", "chatview.standard.desc", "▤", 0, true,
+            typeof(object), typeof(EmptyChatViewConfig), typeof(EmptyChatViewConfigEditor)));
 
         var tool = Tool(new CreatorTestDoubles.FakeServices().With<IChatViewRegistry>(registry));
 
@@ -545,7 +571,8 @@ public class CreatorAgentToolTests
             Invocation("""{"action":"list_chat_views"}"""), CancellationToken.None);
 
         result.Status.Should().Be(ToolResultStatus.Completed);
-        result.Content.Should().Contain("standard").And.Contain("aggregated");
+        result.Content.Should().Contain("standard");
+        result.Content.Should().Contain("EmptyChatViewConfig");
     }
 
     [Fact]
@@ -553,6 +580,36 @@ public class CreatorAgentToolTests
     {
         var result = await Tool().ExecuteAsync(
             Invocation("""{"action":"list_chat_views"}"""), CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Failed);
+        result.ErrorCode.Should().Be(ToolErrorCodes.HostServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task ListChatViewProfiles_ReturnsProfilesAndDefaultFlag()
+    {
+        var profiles = new CreatorTestDoubles.StubChatViewProfileService();
+        profiles.Profiles.Add(new ChatViewProfile
+        {
+            Id = ChatViewProfile.DefaultId, Name = "Default", BaseViewId = "standard"
+        });
+        profiles.Profiles.Add(new ChatViewProfile
+        {
+            Id = "compact", Name = "Compact", BaseViewId = "standard"
+        });
+
+        var tool = Tool(new CreatorTestDoubles.FakeServices().With<IChatViewProfileService>(profiles));
+        var result = await tool.ExecuteAsync(Invocation("""{"action":"list_chat_view_profiles"}"""), CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Contain("compact").And.Contain("default").And.Contain("\"is_default\":true");
+    }
+
+    [Fact]
+    public async Task ListChatViewProfiles_WithoutService_FailsExplicitly()
+    {
+        var result = await Tool().ExecuteAsync(
+            Invocation("""{"action":"list_chat_view_profiles"}"""), CancellationToken.None);
 
         result.Status.Should().Be(ToolResultStatus.Failed);
         result.ErrorCode.Should().Be(ToolErrorCodes.HostServiceUnavailable);

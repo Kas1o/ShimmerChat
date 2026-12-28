@@ -11,9 +11,9 @@ namespace ShimmerChat.Tests;
 /// 对话界面注册表的契约守卫。
 /// <para>
 /// 宿主用 <c>DynamicComponent</c> 渲染界面并只传入 <c>Context</c> 一个参数，
-/// 界面 Id 又被 <see cref="Agent.ChatViewId"/> 持久化引用，因此：
+/// 界面 Id 又被 <see cref="ChatViewProfile.BaseViewId"/> 持久化引用，因此：
 /// 每个界面都必须实现了 <see cref="IChatView"/>、是 Blazor 组件、声明了 <c>Context</c> 参数，
-/// 且 Id 唯一、名称与描述的本地化 Key 真实存在。本测试把这些契约固化下来。
+/// 且 Id 唯一、名称与描述的本地化 Key 真实存在、声明了配置类型与编辑器类型。本测试把这些契约固化下来。
 /// </para>
 /// </summary>
 public class ChatViewRegistryContractTests
@@ -42,10 +42,10 @@ public class ChatViewRegistryContractTests
 
         // 若新增界面而这里没跟上，说明发现逻辑退化了（而不是界面漏注册）。
         ids.Should().Contain("standard");
-        ids.Should().Contain("aggregated");
+        ids.Should().NotContain("aggregated");
 
-        // 数量守卫：反射加载失败会静默丢类型，从而让契约测试失去意义。
-        DiscoverViews().Should().HaveCount(2);
+        // 聚合界面已合并进标准界面的选项；数量守卫同时防止反射加载失败静默丢类型。
+        DiscoverViews().Should().HaveCount(1);
     }
 
     [Theory]
@@ -94,6 +94,63 @@ public class ChatViewRegistryContractTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(ViewIds))]
+    public void ChatView_DeclaresValidConfigAndEditorTypes(string viewId)
+    {
+        var view = DiscoverViews().Single(v => v.Id == viewId);
+
+        typeof(IChatViewConfig).IsAssignableFrom(view.ConfigType).Should().BeTrue(
+            $"{view.Id} 的 ConfigType 必须实现 IChatViewConfig");
+        view.ConfigType.IsAbstract.Should().BeFalse();
+        view.ConfigType.GetConstructor(Type.EmptyTypes).Should().NotBeNull(
+            $"{view.Id} 的 ConfigType 必须具有公共无参构造函数");
+
+        typeof(ChatViewConfigEditorBase).IsAssignableFrom(view.EditorType).Should().BeTrue(
+            $"{view.Id} 的 EditorType 必须继承 ChatViewConfigEditorBase");
+        view.EditorType.IsAbstract.Should().BeFalse();
+        typeof(ComponentBase).IsAssignableFrom(view.EditorType).Should().BeTrue();
+
+        var editorParameters = view.EditorType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.GetCustomAttribute<ParameterAttribute>() != null)
+            .Select(p => p.Name)
+            .ToList();
+        editorParameters.Should().Contain("Config").And.Contain("OnConfigChanged");
+    }
+
+    [Fact]
+    public void StandardChatView_ConfigRoundTripsThroughCodec()
+    {
+        var view = DiscoverViews().Single(v => v.Id == "standard");
+        var defaults = ChatViewConfigCodec.CreateDefault(view);
+        defaults.Should().BeOfType<ShimmerChatBuiltin.ChatView.Standard.StandardChatViewConfig>();
+
+        var configured = new ShimmerChatBuiltin.ChatView.Standard.StandardChatViewConfig
+        {
+            ThinkingExpandedByDefault = true,
+            ToolCallExpandedByDefault = true,
+            ToolResultExpandedByDefault = true,
+            ToolCallDisplayMode = ShimmerChatBuiltin.ChatView.Standard.StandardToolCallDisplayMode.Aggregated
+        };
+        var json = ChatViewConfigCodec.Serialize(configured);
+
+        ChatViewConfigCodec.TryDeserialize(view, json, out var parsed, out var error).Should().BeTrue();
+        error.Should().BeNull();
+        parsed.Should().BeOfType<ShimmerChatBuiltin.ChatView.Standard.StandardChatViewConfig>()
+            .Which.Should().BeEquivalentTo(configured);
+    }
+
+    [Fact]
+    public void ConfigCodec_InvalidJson_FailsExplicitly()
+    {
+        var view = DiscoverViews().Single(v => v.Id == "standard");
+
+        ChatViewConfigCodec.TryDeserialize(view, "{ not json", out var parsed, out var error).Should().BeFalse();
+        parsed.Should().BeNull();
+        error.Should().NotBeNullOrWhiteSpace();
+    }
+
     [Fact]
     public void GetDefault_ReturnsTheViewMarkedAsDefault()
     {
@@ -113,7 +170,8 @@ public class ChatViewRegistryContractTests
         registry.GetById(null).Should().BeNull();
         registry.GetById("").Should().BeNull();
         registry.GetById("not-a-registered-view").Should().BeNull();
-        registry.GetById("aggregated")!.Id.Should().Be("aggregated");
+        registry.GetById("aggregated").Should().BeNull();
+        registry.GetById("standard")!.Id.Should().Be("standard");
     }
 
     [Fact]

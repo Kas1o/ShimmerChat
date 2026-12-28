@@ -64,5 +64,6 @@
   "node_editor.image_json_edit": "编辑 JSON",
   "node_editor.image_json_apply": "应用",
   "node_editor.image_json_cancel": "取消",
-  "node_editor.image_json_hint": "高级模式：数组元素可写 base64、data URL，或含 base64 / fileName 的对象。"
+  "node_editor.image_json_hint": "高级模式：数组元素可写 base64、data URL，或含 base64 / fileName 的对象。",
+  "chatview.config.no_options": "该对话界面没有可配置的选项。"
 }

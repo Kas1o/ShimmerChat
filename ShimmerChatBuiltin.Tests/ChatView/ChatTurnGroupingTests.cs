@@ -1,11 +1,11 @@
 using SharperLLM.API;
 using SharperLLM.Util;
-using ShimmerChatBuiltin.ChatView.Aggregated;
+using ShimmerChatBuiltin.ChatView.Standard;
 
 namespace ShimmerChatBuiltin.Tests.ChatView;
 
 /// <summary>
-/// 聚合对话界面的分组规则测试。
+/// 标准对话界面「聚合工具调用」模式的分组规则测试。
 /// 规则：连续的 AI / 工具结果消息合并为一个回合；AI 消息的正文与工具调用分离——
 /// 正文留在气泡里，工具调用（无论一次还是多次、周围有没有别的调用）统一并入折叠的活动块。
 /// </summary>

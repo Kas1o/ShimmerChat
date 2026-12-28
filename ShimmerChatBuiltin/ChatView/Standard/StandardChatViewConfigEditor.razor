@@ -1,0 +1,84 @@
+@using ShimmerChatLib.ChatView
+@inherits ChatViewConfigEditorBase
+@inject ILocService Loc
+
+@*
+	标准对话界面的配置编辑器。由配置管理页通过 DynamicComponent 渲染，
+	宿主传入 Config 与 OnConfigChanged 两个参数；每次改动都回传完整配置对象。
+*@
+
+@{
+	var config = TypedConfig<StandardChatViewConfig>();
+}
+
+<div class="cfg-grid">
+	<div class="cfg-field cfg-span-12">
+		<label class="su-label" for="chatview-standard-tool-display">@Loc["chatview.standard.config.tool_display"]</label>
+		<select id="chatview-standard-tool-display" class="su-input"
+			value="@config.ToolCallDisplayMode.ToString()"
+			@onchange="OnToolDisplayChanged">
+			<option value="@nameof(StandardToolCallDisplayMode.Normal)">@Loc["chatview.standard.config.tool_display_normal"]</option>
+			<option value="@nameof(StandardToolCallDisplayMode.Aggregated)">@Loc["chatview.standard.config.tool_display_aggregated"]</option>
+		</select>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.tool_display_hint"]</p>
+	</div>
+
+	<div class="cfg-field cfg-span-12">
+		<label class="su-label">@Loc["chatview.standard.config.default_expand"]</label>
+
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-expand-thinking"
+				checked="@config.ThinkingExpandedByDefault"
+				@onchange="OnThinkingExpandedChanged" />
+			<label for="chatview-standard-expand-thinking">@Loc["chatview.standard.config.expand_thinking"]</label>
+		</div>
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-expand-toolcall"
+				checked="@config.ToolCallExpandedByDefault"
+				@onchange="OnToolCallExpandedChanged" />
+			<label for="chatview-standard-expand-toolcall">@Loc["chatview.standard.config.expand_tool_call"]</label>
+		</div>
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-expand-toolresult"
+				checked="@config.ToolResultExpandedByDefault"
+				@onchange="OnToolResultExpandedChanged" />
+			<label for="chatview-standard-expand-toolresult">@Loc["chatview.standard.config.expand_tool_result"]</label>
+		</div>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.default_expand_hint"]</p>
+	</div>
+</div>
+
+@code {
+	private async Task OnToolDisplayChanged(ChangeEventArgs e)
+	{
+		var raw = e.Value?.ToString();
+		if (!Enum.TryParse<StandardToolCallDisplayMode>(raw, ignoreCase: false, out var mode)
+			|| !Enum.IsDefined(mode))
+		{
+			throw new InvalidOperationException(
+				$"Invalid tool call display mode '{raw}' for the standard chat view.");
+		}
+
+		TypedConfig<StandardChatViewConfig>().ToolCallDisplayMode = mode;
+		await NotifyConfigChangedAsync();
+	}
+
+	private Task OnThinkingExpandedChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.ThinkingExpandedByDefault = value);
+
+	private Task OnToolCallExpandedChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.ToolCallExpandedByDefault = value);
+
+	private Task OnToolResultExpandedChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.ToolResultExpandedByDefault = value);
+
+	private async Task SetFlagAsync(ChangeEventArgs e, Action<StandardChatViewConfig, bool> setter)
+	{
+		if (e.Value is not bool value)
+			throw new InvalidOperationException(
+				$"Expected a boolean value for a standard chat view checkbox, got '{e.Value}'.");
+
+		setter(TypedConfig<StandardChatViewConfig>(), value);
+		await NotifyConfigChangedAsync();
+	}
+}

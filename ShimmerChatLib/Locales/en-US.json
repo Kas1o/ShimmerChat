@@ -64,5 +64,6 @@
   "node_editor.image_json_edit": "Edit JSON",
   "node_editor.image_json_apply": "Apply",
   "node_editor.image_json_cancel": "Cancel",
-  "node_editor.image_json_hint": "Advanced mode: array items may be base64 strings, data URLs, or objects with base64 / fileName."
+  "node_editor.image_json_hint": "Advanced mode: array items may be base64 strings, data URLs, or objects with base64 / fileName.",
+  "chatview.config.no_options": "This chat interface has no configurable options."
 }
