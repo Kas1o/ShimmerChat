@@ -685,25 +685,24 @@
             var offsets = encoded.Offsets?.ToList() ?? [];
             var specialMask = encoded.SpecialTokensMask?.ToList() ?? [];
             var words = encoded.Words?.ToList() ?? [];
+            var offsetMap = new TokenizerByteOffsetMap(input);
 
             var tokens = new List<TokenViewItem>(ids.Count);
             for (var idx = 0; idx < ids.Count; idx++)
             {
                 var id = ids[idx];
-                var token = idx < rawTokens.Count && !string.IsNullOrEmpty(rawTokens[idx])
-                    ? rawTokens[idx]
-                    : $"<id:{id}>";
+                var rawToken = idx < rawTokens.Count ? rawTokens[idx] : null;
 
                 var start = 0;
                 var end = 0;
                 if (idx < offsets.Count)
                 {
-                    start = ClampOffset(offsets[idx].Start, input.Length);
-                    end = ClampOffset(offsets[idx].End, input.Length);
+                    (start, end) = offsetMap.ToCharRange(offsets[idx].Start, offsets[idx].End);
                 }
 
                 var isSpecial = idx < specialMask.Count && specialMask[idx] != 0;
                 uint? wordIndex = idx < words.Count ? words[idx] : null;
+                var token = ResolveDisplayToken(tokenizer, id, rawToken, input, start, end);
 
                 tokens.Add(new TokenViewItem(idx, id, token, start, end, isSpecial, wordIndex));
             }
@@ -718,8 +717,35 @@
         }
     }
 
-    private static int ClampOffset(ulong value, int length) =>
-        value >= (ulong)length ? length : (int)value;
+    private string ResolveDisplayToken(
+        Tokenizers.HuggingFace.Tokenizer.Tokenizer tokenizer,
+        uint id,
+        string? rawToken,
+        string source,
+        int start,
+        int end)
+    {
+        string? decoded = null;
+        try
+        {
+            decoded = tokenizer.Decode([id], false);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "解码 Token {TokenId} 用于展示失败，回退到原文片段或原始 Token 文本。", id);
+        }
+
+        if (!string.IsNullOrEmpty(decoded) && !decoded.Contains('\uFFFD'))
+            return TokenizerVisualization.ToVisibleTokenText(decoded);
+
+        if (end > start && start >= 0 && end <= source.Length)
+            return TokenizerVisualization.ToVisibleTokenText(source[start..end]);
+
+        if (!string.IsNullOrEmpty(rawToken))
+            return TokenizerVisualization.ToVisibleTokenText(rawToken);
+
+        return $"<id:{id}>";
+    }
 
     private void ClearTest()
     {
