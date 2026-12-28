@@ -71,6 +71,7 @@ public sealed class StandardChatViewConfig : IChatViewConfig
     public StandardToolCallDisplayMode ToolCallDisplayMode { get; set; } = Normal;
     public bool AiBubbleEnabled { get; set; }      // 默认 false
     public bool ShowUserName { get; set; }         // 默认 false
+    public bool ShowAgentName { get; set; } = true;
 }
 ```
 
@@ -81,6 +82,8 @@ public sealed class StandardChatViewConfig : IChatViewConfig
   适合长文本、代码与宽表格；`true` 时恢复卡片气泡（普通与聚合模式均生效）。
 - `ShowUserName = false`（默认）：用户消息上方不显示昵称，仅隐藏用户名称文本；
   助手 / 工具 / 系统标签、分支切换与消息操作仍保留。`true` 时显示用户配置的昵称。
+- `ShowAgentName = true`（默认）：AI 消息与聚合回合头部显示 `Context.Agent.Name`；
+  `false` 时隐藏助手名称标签，正文、思考、概览徽标、分支与整块操作仍保留。
 - 表格由 `MarkdownRenderNode` 输出 `.chat-table-scroll` 横向滚动容器（原始 HTML 表格无该容器时
   由表格自身滚动）。聊天外壳给表格统一的边框、表头底色、行分割线、悬浮高亮与最小列宽
   `150px`，宽表在容器内横向滚动，不再挤压列宽。
@@ -99,6 +102,8 @@ public sealed class StandardChatViewConfig : IChatViewConfig
   窗口更窄时由 CSS `min(..., 100%)` 自适应，不产生横向滚动。
 - 标准界面通过 `ChatViewShell` 的 `ContentWidth` / `ResizableContent` / `ContentWidthChanged`
   接入，中央区域左右两侧提供可聚焦的 `role="separator"` 手柄：
+  - 手柄常态为不可见的窄命中区，不占用阅读注意力；仅当指针悬停到手柄、键盘聚焦
+   或正在拖拽时显示。触屏等无悬停设备保留低透明度把手，保证宽度仍可调整；
   - 按住拖动（鼠标 / 触控笔 / 触屏，`pointer` 事件 + pointer capture）：JS 直接改 CSS 变量实时
     对称调整，松手才回调 `OnContentResizeCommitted` 并写入 KV；
   - 聚焦后方向键每次 `32px`，`Home` / `End` 到最窄 / 最宽，双击恢复默认宽度；拖动中收到
@@ -141,8 +146,8 @@ public sealed class StandardChatViewConfig : IChatViewConfig
   校验 `Context` 参数、配置类型与编辑器类型合法、配置编解码成功与失败路径、本地化 Key。
 - `ShimmerChat.Tests/ChatViewProfileServiceTests.cs`：默认配置文件懒创建与旧显示选项一次性读取、
   旧 `ChatViewId` 不迁移且不写回、配置 CRUD 与强类型解析、缺失配置文件 / 基底 / 配置 / 存储损坏的显式回退。
-- `ShimmerChat.Tests/ChatViewRenderTests.cs`：普通 / 聚合工具调用选项、AI 气泡与用户名默认外观
-  及开关、表格滚动与分割线样式、宽度手柄无障碍属性、持久宽度恢复与非法值回退。
+- `ShimmerChat.Tests/ChatViewRenderTests.cs`：普通 / 聚合工具调用选项、AI 气泡、用户名与 Agent 名
+  默认外观及开关、表格滚动与分割线样式、宽度手柄无障碍属性与默认隐藏、持久宽度恢复与非法值回退。
 - `ShimmerChat.Tests/ChatContentWidthInteractionTests.cs`：bUnit 键盘微调、JS 拖拽落点持久化、
   双击复位与越界回调拒绝。
 - `ShimmerChatLib.Tests/ChatContentWidthTests.cs`：宽度解析边界与显式失败。

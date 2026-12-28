@@ -133,6 +133,7 @@ public class ChatViewRegistryContractTests
             ToolResultExpandedByDefault = true,
             AiBubbleEnabled = true,
             ShowUserName = true,
+            ShowAgentName = false,
             ToolCallDisplayMode = ShimmerChatBuiltin.ChatView.Standard.StandardToolCallDisplayMode.Aggregated
         };
         var json = ChatViewConfigCodec.Serialize(configured);
@@ -151,6 +152,22 @@ public class ChatViewRegistryContractTests
         ChatViewConfigCodec.TryDeserialize(view, "{ not json", out var parsed, out var error).Should().BeFalse();
         parsed.Should().BeNull();
         error.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void StandardChatView_OldConfigWithoutAgentNameOption_DefaultsToShowingAgentName()
+    {
+        var view = DiscoverViews().Single(v => v.Id == "standard");
+
+        ChatViewConfigCodec.TryDeserialize(
+                view,
+                """{"ThinkingExpandedByDefault":true,"ShowUserName":true}""",
+                out var parsed,
+                out var error)
+            .Should().BeTrue(error);
+
+        parsed.Should().BeOfType<ShimmerChatBuiltin.ChatView.Standard.StandardChatViewConfig>()
+            .Which.ShowAgentName.Should().BeTrue();
     }
 
     [Fact]

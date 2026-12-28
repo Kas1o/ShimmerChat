@@ -672,6 +672,45 @@ public class ChatViewRenderTests
     }
 
     [Fact]
+    public async Task StandardChatView_ShowAgentNameOption_IsIndependentFromUserNameInNormalMode()
+    {
+        var config = new StandardChatViewConfig
+        {
+            ShowUserName = true,
+            ShowAgentName = false
+        };
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("hello"), AssistantMessage("answer")), viewConfig: config),
+            configureKv: kv => kv.Setup(k => k.Read("User", "username")).Returns("Alice"));
+
+        // 关闭 Agent 名只隐藏助手标签；用户名开关独立生效，操作条保持不变。
+        html.Should().Contain(">Alice</span>");
+        html.Should().NotContain("class=\"chat-msg-sender-name\">TestAgent</span>");
+        html.Should().Contain("data-tip=\"BUTTON_EDIT\"");
+        html.Should().Contain("data-tip=\"BUTTON_COPY\"");
+    }
+
+    [Fact]
+    public async Task StandardChatView_ShowAgentNameOption_HidesAggregatedTurnAgentLabel()
+    {
+        var visible = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("first"), AssistantMessage("answer")), viewConfig: AggregatedViewConfig()));
+        CountOccurrences(visible, "class=\"chat-msg-sender-name\">TestAgent</span>").Should().Be(1);
+
+        var hiddenConfig = AggregatedViewConfig();
+        hiddenConfig.ShowUserName = true;
+        hiddenConfig.ShowAgentName = false;
+        var hidden = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("first"), AssistantMessage("answer")), viewConfig: hiddenConfig),
+            configureKv: kv => kv.Setup(k => k.Read("User", "username")).Returns("Alice"));
+
+        CountOccurrences(hidden, "class=\"chat-msg-sender-name\">TestAgent</span>").Should().Be(0);
+        hidden.Should().Contain(">Alice</span>");
+        hidden.Should().Contain("data-tip=\"chatview.agg.copy_turn\"");
+        hidden.Should().Contain("data-tip=\"chatview.agg.delete_turn\"");
+    }
+
+    [Fact]
     public async Task StandardChatView_RendersResizableCentralColumnWithAccessibleHandles()
     {
         var html = await RenderAsync<StandardChatView>(
@@ -691,6 +730,15 @@ public class ChatViewRenderTests
         html.Should().Contain("data-chat-resize=\"left\"");
         html.Should().Contain("data-chat-resize=\"right\"");
         CountOccurrences(html, "title=\"chat.content_resize_hint\"").Should().Be(2);
+
+        // 手柄常态不可见，只在悬停命中、键盘聚焦或拖拽期间显现；触屏保留低透明度入口。
+        html.Should().MatchRegex(@"\.chat-width-handle\s*\{[^}]*opacity:\s*0;");
+        html.Should().Contain(".chat-width-handle:hover,");
+        html.Should().Contain(".chat-width-handle:focus-visible,");
+        html.Should().Contain(".chat-width-handle.is-dragging {");
+        html.Should().NotContain(".chat-stage:hover .chat-width-handle");
+        html.Should().Contain("@media (hover: none)");
+        html.Should().Contain(".chat-width-handle { opacity: 0.4; }");
     }
 
     [Fact]

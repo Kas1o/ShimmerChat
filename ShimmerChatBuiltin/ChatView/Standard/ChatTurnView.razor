@@ -14,7 +14,10 @@
 <article class="chat-msg chat-msg-ai chat-turn">
 	<div class="chat-msg-head chat-turn-head">
 		<span class="chat-msg-sender">
-			<span class="chat-msg-sender-name">@Context.Agent.Name</span>
+			@if (ShowAgentName)
+			{
+				<span class="chat-msg-sender-name">@Context.Agent.Name</span>
+			}
 			@if (ShowMeta)
 			{
 				<span class="chat-turn-badge">@Loc.Format("chatview.agg.turn_meta", AssistantCount, ToolCount)</span>
@@ -97,6 +100,9 @@
 	[Parameter] public bool ToolCallExpandedByDefault { get; set; }
 
 	[Parameter] public bool ToolResultExpandedByDefault { get; set; }
+
+	/// <summary>是否在聚合回合头部显示 Agent 名称（来自标准界面配置）。</summary>
+	[Parameter] public bool ShowAgentName { get; set; } = true;
 
 	private int AssistantCount => Unit.Messages.Count(m => m.sender == Sender.AI);
 

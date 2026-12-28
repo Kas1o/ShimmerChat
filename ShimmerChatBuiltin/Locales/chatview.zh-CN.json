@@ -1,6 +1,6 @@
 {
   "chatview.standard": "标准界面",
-  "chatview.standard.desc": "标准对话界面：可按配置文件选择普通逐条显示或聚合工具调用回合，调整 AI 气泡包裹与用户名显示，并设置思考 / 工具调用 / 工具结果的默认展开状态。",
+  "chatview.standard.desc": "标准对话界面：可按配置文件选择普通逐条显示或聚合工具调用回合，调整 AI 气泡包裹、用户名与 Agent 名显示，并设置思考 / 工具调用 / 工具结果的默认展开状态。",
   "chatview.standard.config.tool_display": "工具调用显示方式",
   "chatview.standard.config.tool_display_normal": "普通（逐条显示）",
   "chatview.standard.config.tool_display_aggregated": "聚合（合并为回合）",
@@ -10,7 +10,9 @@
   "chatview.standard.config.ai_bubble_hint": "开启后 AI 回复显示在卡片气泡中；关闭后直接铺在背景上并占满中央内容列，更适合长文本与宽表格。",
   "chatview.standard.config.show_user_name": "显示用户名",
   "chatview.standard.config.show_user_name_hint": "开启后用户消息上方显示用户名；关闭后隐藏昵称，分支切换与消息操作仍然保留。",
-  "chatview.standard.config.width_hint": "中央内容区宽度可在对话页拖动左右两侧手柄自由调整：方向键微调、Home / End 调到最窄 / 最宽、双击恢复默认；宽度作为窗口布局偏好保存在本机。",
+  "chatview.standard.config.show_agent_name": "显示 Agent 名",
+  "chatview.standard.config.show_agent_name_hint": "开启后 AI 回复与聚合回合上方显示 Agent 名称；关闭后隐藏助手名称，正文、思考与消息操作仍然保留。",
+  "chatview.standard.config.width_hint": "中央内容区宽度可通过对话页左右两侧的隐藏手柄拖动调整（悬停侧边或聚焦手柄时才会显示）：方向键微调、Home / End 调到最窄 / 最宽、双击恢复默认；宽度作为窗口布局偏好保存在本机。",
   "chatview.standard.config.default_expand": "默认展开",
   "chatview.standard.config.expand_thinking": "思考默认展开",
   "chatview.standard.config.expand_tool_call": "工具调用默认展开",

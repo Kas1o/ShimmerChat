@@ -178,6 +178,7 @@
 			if (unit.IsTurn)
 			{
 				<ChatTurnView Context="Context" Unit="unit" IsActive="i == activeIndex"
+					ShowAgentName="Config.ShowAgentName"
 					ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 					ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 					ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -186,6 +187,7 @@
 			{
 				<ChatMessageBubble Context="Context" message="unit.Messages[0]"
 					ShowUserName="Config.ShowUserName"
+					ShowAgentName="Config.ShowAgentName"
 					ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 					ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 					ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -197,6 +199,7 @@
 		<Virtualize Items="Context.Chat.Messages" Context="message">
 			<ChatMessageBubble Context="Context" message="message"
 				ShowUserName="Config.ShowUserName"
+				ShowAgentName="Config.ShowAgentName"
 				ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 				ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 				ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -208,6 +211,7 @@
 		{
 			<ChatMessageBubble Context="Context" message="message"
 				ShowUserName="Config.ShowUserName"
+				ShowAgentName="Config.ShowAgentName"
 				ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 				ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 				ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />

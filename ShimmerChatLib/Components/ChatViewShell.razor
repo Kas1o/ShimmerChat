@@ -138,7 +138,8 @@
 		border: none; border-radius: var(--su-radius-full);
 		background: transparent; color: var(--su-text-2);
 		cursor: col-resize; touch-action: none;
-		opacity: 0.5;
+		/* 常态完全隐藏；命中热区很小，不抢正文注意力。 */
+		opacity: 0;
 		transition: opacity var(--su-transition), color var(--su-transition), background var(--su-transition);
 	}
 	.chat-width-grip {
@@ -146,7 +147,6 @@
 		background: color-mix(in srgb, var(--su-border-0) 78%, var(--su-text-2));
 		transition: height var(--su-transition), background var(--su-transition);
 	}
-	.chat-stage:hover .chat-width-handle,
 	.chat-width-handle:hover,
 	.chat-width-handle:focus-visible,
 	.chat-width-handle.is-dragging {
@@ -189,6 +189,10 @@
 	}
 	.chat-width-handle[data-chat-resize="right"].is-dragging::after {
 		right: calc(100% + 6px);
+	}
+	/* 触屏没有悬停态：保留低存在感的把手，避免宽度完全无法调整。 */
+	@@media (hover: none) {
+		.chat-width-handle { opacity: 0.4; }
 	}
 	@@media (prefers-reduced-motion: reduce) {
 		.chat-width-handle, .chat-width-grip { transition: none; }

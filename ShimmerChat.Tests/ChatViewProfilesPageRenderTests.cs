@@ -58,8 +58,10 @@ public class ChatViewProfilesPageRenderTests
         html.Should().Contain("chatview.standard.config.appearance");
         html.Should().Contain("chatview-standard-ai-bubble");
         html.Should().Contain("chatview-standard-show-username");
+        html.Should().Contain("chatview-standard-show-agent-name");
         html.Should().Contain("chatview.standard.config.ai_bubble_hint");
         html.Should().Contain("chatview.standard.config.show_user_name_hint");
+        html.Should().Contain("chatview.standard.config.show_agent_name_hint");
         html.Should().Contain("chatview.standard.config.width_hint");
 
         // 页面加载时默认配置文件已懒创建并带有标准界面的默认配置。

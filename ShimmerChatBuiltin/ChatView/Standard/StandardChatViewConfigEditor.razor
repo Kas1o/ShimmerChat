@@ -41,6 +41,14 @@
 			<label for="chatview-standard-show-username">@Loc["chatview.standard.config.show_user_name"]</label>
 		</div>
 		<p class="cfg-field-hint">@Loc["chatview.standard.config.show_user_name_hint"]</p>
+
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-show-agent-name"
+				checked="@config.ShowAgentName"
+				@onchange="OnShowAgentNameChanged" />
+			<label for="chatview-standard-show-agent-name">@Loc["chatview.standard.config.show_agent_name"]</label>
+		</div>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.show_agent_name_hint"]</p>
 		<p class="cfg-field-hint">@Loc["chatview.standard.config.width_hint"]</p>
 	</div>
 
@@ -98,6 +106,9 @@
 
 	private Task OnShowUserNameChanged(ChangeEventArgs e)
 		=> SetFlagAsync(e, static (config, value) => config.ShowUserName = value);
+
+	private Task OnShowAgentNameChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.ShowAgentName = value);
 
 	private async Task SetFlagAsync(ChangeEventArgs e, Action<StandardChatViewConfig, bool> setter)
 	{

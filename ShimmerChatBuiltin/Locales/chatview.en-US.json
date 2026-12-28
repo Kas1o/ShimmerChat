@@ -1,6 +1,6 @@
 {
   "chatview.standard": "Standard",
-  "chatview.standard.desc": "Standard chat interface: choose normal message-by-message display or aggregated tool-call turns per profile, adjust AI bubbles and user-name display, and set the default expansion for thinking, tool calls and tool results.",
+  "chatview.standard.desc": "Standard chat interface: choose normal message-by-message display or aggregated tool-call turns per profile, adjust AI bubbles, user-name and agent-name display, and set the default expansion for thinking, tool calls and tool results.",
   "chatview.standard.config.tool_display": "Tool call display",
   "chatview.standard.config.tool_display_normal": "Normal (one entry per message)",
   "chatview.standard.config.tool_display_aggregated": "Aggregated (merge into turns)",
@@ -10,7 +10,9 @@
   "chatview.standard.config.ai_bubble_hint": "When enabled, AI replies use card bubbles. When disabled, they sit directly on the background and use the full central column, which reads better for long text and wide tables.",
   "chatview.standard.config.show_user_name": "Show user name",
   "chatview.standard.config.show_user_name_hint": "When enabled, user messages show the user name above the content. When disabled, the name is hidden while branch navigation and message actions remain.",
-  "chatview.standard.config.width_hint": "Drag either handle at the sides of the central content column to resize it: use the arrow keys for fine steps, Home / End for the narrowest / widest, and double-click to restore the default. The width is saved locally as a window layout preference.",
+  "chatview.standard.config.show_agent_name": "Show agent name",
+  "chatview.standard.config.show_agent_name_hint": "When enabled, AI replies and aggregated turns show the agent name above the content. When disabled, the label is hidden while the reply, thinking section and message actions remain.",
+  "chatview.standard.config.width_hint": "Drag the hidden handles at the sides of the central content column to resize it; they appear only when you hover near the sides or focus a handle with the keyboard. Use the arrow keys for fine steps, Home / End for the narrowest / widest, and double-click to restore the default. The width is saved locally as a window layout preference.",
   "chatview.standard.config.default_expand": "Default expansion",
   "chatview.standard.config.expand_thinking": "Expand thinking by default",
   "chatview.standard.config.expand_tool_call": "Expand tool calls by default",

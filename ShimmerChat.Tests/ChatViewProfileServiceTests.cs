@@ -70,6 +70,7 @@ public class ChatViewProfileServiceTests
         config.ToolResultExpandedByDefault.Should().BeFalse();
         config.AiBubbleEnabled.Should().BeFalse();
         config.ShowUserName.Should().BeFalse();
+        config.ShowAgentName.Should().BeTrue();
         kv.Read(ChatViewProfileStore.SpaceId, ChatViewProfileStore.StoreKey).Should().NotBeNull();
     }
 

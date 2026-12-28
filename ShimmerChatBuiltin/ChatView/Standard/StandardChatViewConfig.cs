@@ -41,4 +41,10 @@ public sealed class StandardChatViewConfig : IChatViewConfig
 	/// 分支导航与消息操作不受此开关影响。
 	/// </summary>
 	public bool ShowUserName { get; set; }
+
+	/// <summary>
+	/// 是否在 AI 消息与聚合回合头部显示 Agent 名称。默认开启以保持原有称呼，
+	/// 关闭后仅隐藏助手名称标签，正文、思考、分支与消息操作不受影响。
+	/// </summary>
+	public bool ShowAgentName { get; set; } = true;
 }

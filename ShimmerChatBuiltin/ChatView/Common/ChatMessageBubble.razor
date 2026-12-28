@@ -25,7 +25,7 @@
 			@if (ShowSender)
 			{
 				<span class="chat-msg-sender">
-					@if (ShowUserName || message.sender != ShimmerChatLib.Sender.User)
+					@if (ShowSenderName)
 					{
 						<span class="chat-msg-sender-name">@sender</span>
 					}
@@ -214,6 +214,13 @@
 	[Parameter]
 	public bool ShowUserName { get; set; } = true;
 
+	/// <summary>
+	/// 是否在 AI 消息头部显示 Agent 名称（标准界面的“显示 Agent 名”开关）。
+	/// 关闭时仅隐藏助手名称文本；用户、工具与系统标签不受影响。
+	/// </summary>
+	[Parameter]
+	public bool ShowAgentName { get; set; } = true;
+
 	/// <summary>是否显示操作条（复制 / 编辑 / 删除等）。</summary>
 	[Parameter]
 	public bool ShowActions { get; set; } = true;
@@ -304,6 +311,13 @@
 		ShimmerChatLib.Sender.ToolResult => "chat-msg-tool",
 		ShimmerChatLib.Sender.System => "chat-msg-system",
 		_ => "chat-msg-ai"
+	};
+
+	private bool ShowSenderName => message.sender switch
+	{
+		ShimmerChatLib.Sender.User => ShowUserName,
+		ShimmerChatLib.Sender.AI => ShowAgentName,
+		_ => true
 	};
 
 	private string sender => message.sender switch
