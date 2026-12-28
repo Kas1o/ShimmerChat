@@ -68,6 +68,8 @@ public class ChatViewProfileServiceTests
         config.ThinkingExpandedByDefault.Should().BeFalse();
         config.ToolCallExpandedByDefault.Should().BeFalse();
         config.ToolResultExpandedByDefault.Should().BeFalse();
+        config.AiBubbleEnabled.Should().BeFalse();
+        config.ShowUserName.Should().BeFalse();
         kv.Read(ChatViewProfileStore.SpaceId, ChatViewProfileStore.StoreKey).Should().NotBeNull();
     }
 

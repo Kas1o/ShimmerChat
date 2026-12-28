@@ -362,7 +362,10 @@ SVG（补齐 `xmlns`、编码声明为 UTF-8），保证文件可独立打开。
 Markdig 已升级到 1.6.x。旧版（0.41）的管道表格解析器会为每个单元格建立嵌套结构，
 几千行的表格就会触发 Markdig 的 AST 深度限制并抛出
 `Markdown elements in the input are too deeply nested`；1.x 改用扁平的表格结构，
-数千行的表格可以正常渲染（超宽表格仍由 `.chat-msg-body table` 在气泡内横向滚动）。
+数千行的表格可以正常渲染。开启 PipeTables 时，`MarkdownRenderNode` 通过
+`TableScrollMarkdownExtension` 将 Markdown 表格包进 `.chat-table-scroll` 容器，
+聊天外壳让宽表在容器内横向滚动并保留表格的原生列宽分配；
+直接写入 HTML 的原始 `<table>` 不会被二次包裹，由 `.chat-msg-body table` 的样式兜底滚动。
 
 渲染结果的复用**不在节点树之外做**，而是由 `RenderSequenceNode` 显式承担：
 

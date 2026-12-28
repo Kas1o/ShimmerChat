@@ -102,13 +102,96 @@
 	}
 
 	/* ── Messages area ────────────────────────────── */
+	.chat-stage {
+		position: relative;
+		flex: 1; min-height: 0;
+		display: flex; flex-direction: column;
+	}
 	.chat-messages {
-		flex: 1; overflow-y: auto; overflow-x: hidden;
+		flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
 	}
 	.chat-messages-inner {
-		max-width: 768px; margin: 0 auto;
+		width: 100%;
+		max-width: min(var(--chat-content-width, 768px), 100%);
+		margin: 0 auto;
 		padding: var(--su-space-6) var(--su-space-4) var(--su-space-4);
 		display: flex; flex-direction: column;
+	}
+
+	/* ── Draggable central content width ─────────── */
+	.chat-width-rail {
+		position: absolute; top: var(--su-space-4); bottom: var(--su-space-2);
+		width: 0; z-index: 45; pointer-events: none;
+	}
+	.chat-width-rail-left {
+		left: max(12px, calc((100% - var(--chat-content-width, 768px)) / 2));
+	}
+	.chat-width-rail-right {
+		right: max(12px, calc((100% - var(--chat-content-width, 768px)) / 2));
+	}
+	.chat-width-handle {
+		position: absolute; top: 50%; left: 0;
+		transform: translate(-50%, -50%);
+		width: 20px; height: 64px; padding: 0;
+		display: flex; align-items: center; justify-content: center;
+		pointer-events: auto;
+		border: none; border-radius: var(--su-radius-full);
+		background: transparent; color: var(--su-text-2);
+		cursor: col-resize; touch-action: none;
+		opacity: 0.5;
+		transition: opacity var(--su-transition), color var(--su-transition), background var(--su-transition);
+	}
+	.chat-width-grip {
+		width: 4px; height: 34px; border-radius: var(--su-radius-full);
+		background: color-mix(in srgb, var(--su-border-0) 78%, var(--su-text-2));
+		transition: height var(--su-transition), background var(--su-transition);
+	}
+	.chat-stage:hover .chat-width-handle,
+	.chat-width-handle:hover,
+	.chat-width-handle:focus-visible,
+	.chat-width-handle.is-dragging {
+		opacity: 1;
+	}
+	.chat-width-handle:hover,
+	.chat-width-handle.is-dragging {
+		color: var(--su-accent);
+		background: var(--su-accent-soft);
+	}
+	.chat-width-handle:hover .chat-width-grip,
+	.chat-width-handle.is-dragging .chat-width-grip {
+		height: 44px;
+		background: var(--su-accent);
+	}
+	.chat-width-handle:focus-visible {
+		outline: 2px solid var(--su-accent);
+		outline-offset: 2px;
+	}
+	.chat-page.chat-content-resizing,
+	.chat-page.chat-content-resizing * {
+		cursor: col-resize !important;
+		user-select: none !important;
+	}
+	.chat-width-handle.is-dragging::after {
+		content: attr(data-width);
+		position: absolute; top: 50%;
+		transform: translateY(-50%);
+		padding: 2px 8px;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-full);
+		background: var(--su-surface-1); color: var(--su-text-0);
+		box-shadow: var(--su-shadow-md);
+		font-family: var(--su-font-mono); font-size: var(--su-font-xs); font-weight: 600;
+		line-height: 1.5; white-space: nowrap;
+		pointer-events: none; z-index: 2;
+	}
+	.chat-width-handle[data-chat-resize="left"].is-dragging::after {
+		left: calc(100% + 6px);
+	}
+	.chat-width-handle[data-chat-resize="right"].is-dragging::after {
+		right: calc(100% + 6px);
+	}
+	@@media (prefers-reduced-motion: reduce) {
+		.chat-width-handle, .chat-width-grip { transition: none; }
 	}
 
 	/* ── Scroll-to-bottom button ──────────────────── */
@@ -127,7 +210,9 @@
 
 	/* ── Input area ───────────────────────────────── */
 	.chat-input-wrap {
-		flex-shrink: 0; width: 100%; max-width: 768px; margin: 0 auto;
+		flex-shrink: 0; width: 100%;
+		max-width: min(var(--chat-content-width, 768px), 100%);
+		margin: 0 auto;
 	}
 	.chat-input {
 		padding: var(--su-space-4) var(--su-space-4) var(--su-space-6);
@@ -454,11 +539,65 @@
 	.chat-msg-thinking-body img {
 		max-width: 100%; height: auto;
 	}
-	/* 宽表格在自己的滚动容器里横向滚动，不撑破气泡 */
+	/* 表格保持原生列宽分配；宽表在独立容器内横向滚动，列不再被挤窄。
+	   Markdown 节点输出 .chat-table-scroll 包裹层；直接渲染的原始 HTML 表格
+	   没有包裹层时，仍由表格自身作为横向滚动容器。 */
 	.chat-msg-body table,
 	.chat-msg-thinking-body table {
-		display: block; width: max-content; max-width: 100%;
+		display: block; width: 100%; max-width: 100%; overflow-x: auto;
+		margin: var(--su-space-3) 0;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-md);
+		border-collapse: collapse;
+		background: var(--su-surface-1);
+		font-size: var(--su-font-base); line-height: 1.55;
+	}
+	.chat-msg-body .chat-table-scroll,
+	.chat-msg-thinking-body .chat-table-scroll {
+		max-width: 100%;
+		margin: var(--su-space-3) 0;
 		overflow-x: auto;
+		border: var(--su-border-size) solid var(--su-border-0);
+		border-radius: var(--su-radius-md);
+		background: var(--su-surface-1);
+	}
+	.chat-msg-body .chat-table-scroll > table,
+	.chat-msg-thinking-body .chat-table-scroll > table {
+		display: table;
+		width: 100%; max-width: none; overflow: visible;
+		margin: 0;
+		border: none; border-radius: 0;
+		background: transparent;
+	}
+	.chat-msg-body table th,
+	.chat-msg-body table td,
+	.chat-msg-thinking-body table th,
+	.chat-msg-thinking-body table td {
+		min-width: 150px;
+		padding: var(--su-space-2) var(--su-space-3);
+		vertical-align: top;
+		border-bottom: var(--su-border-size) solid var(--su-border-0);
+		overflow-wrap: anywhere;
+	}
+	.chat-msg-body table th,
+	.chat-msg-thinking-body table th {
+		background: color-mix(in srgb, var(--su-text-0) 5%, var(--su-surface-1));
+		color: var(--su-text-0);
+		font-weight: 600; white-space: nowrap; text-align: left;
+	}
+	.chat-msg-body table [align="center"],
+	.chat-msg-thinking-body table [align="center"] { text-align: center; }
+	.chat-msg-body table [align="right"],
+	.chat-msg-thinking-body table [align="right"] { text-align: right; }
+	.chat-msg-body table tbody tr:last-child td,
+	.chat-msg-thinking-body table tbody tr:last-child td { border-bottom: none; }
+	.chat-msg-body table tbody tr:nth-child(even) td,
+	.chat-msg-thinking-body table tbody tr:nth-child(even) td {
+		background: color-mix(in srgb, var(--su-text-0) 2%, var(--su-surface-1));
+	}
+	.chat-msg-body table tbody tr:hover td,
+	.chat-msg-thinking-body table tbody tr:hover td {
+		background: color-mix(in srgb, var(--su-accent) 7%, var(--su-surface-1));
 	}
 	/* 行间公式按 KaTeX 的 nowrap 布局，超宽时横向滚动；overflow-y 保持 hidden 以免裁掉上下标 */
 	.chat-msg-body .katex-display,
@@ -591,7 +730,7 @@
 	}
 </style>
 
-<div class="chat-page @RootClass" @ref="pageElement" style="@BackgroundStyle">
+<div class="chat-page @RootClass" @ref="pageElement" style="@PageStyle">
 	<div class="chat-topbar">
 		<button class="chat-back" @onclick="NavigateBackAsync" title="@Loc["chat.back_to_agent"]">
 			<span class="chat-back-text">← @ViewContext.Agent.Name</span>
@@ -630,25 +769,57 @@
 		}
 	</div>
 
-	@* 滚动跟随状态由 JS（chatScroll）维护，只在状态翻转时回调 OnScrollFollowingChanged。
-	   不要在这里加 @onscroll：Blazor 在每次事件处理后都会 StateHasChanged，
-	   每个 scroll 事件都会把整段对话按消息数重渲染一遍。 *@
-	<div class="chat-messages" @ref="ChatMainElement">
-		<div class="chat-messages-inner">
-			@ChildContent
+	<div class="chat-stage">
+		@* 滚动跟随状态由 JS（chatScroll）维护，只在状态翻转时回调 OnScrollFollowingChanged。
+		   不要在这里加 @onscroll：Blazor 在每次事件处理后都会 StateHasChanged，
+		   每个 scroll 事件都会把整段对话按消息数重渲染一遍。 *@
+		<div class="chat-messages" @ref="ChatMainElement">
+			<div class="chat-messages-inner">
+				@ChildContent
+			</div>
 		</div>
-	</div>
 
-	@if (!isUserAtBottom)
-	{
-		<button class="chat-scroll-btn" @onclick="ScrollToBottomManually" title="@Loc["chat.scroll_to_bottom"]">
-			<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-				<path fill-rule="evenodd" d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z"/>
-			</svg>
-		</button>
-	}
+		@if (!isUserAtBottom)
+		{
+			<button class="chat-scroll-btn" @onclick="ScrollToBottomManually" title="@Loc["chat.scroll_to_bottom"]">
+				<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+					<path fill-rule="evenodd" d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z"/>
+				</svg>
+			</button>
+		}
 
-	<div class="chat-input-wrap">
+		@if (ResizableContent)
+		{
+			@* 两侧手柄围绕页面中线对称调整宽度；实时拖拽由 JS 处理，落点才回写 .NET 与 KV。 *@
+			<div class="chat-width-rail chat-width-rail-left">
+				<button type="button" class="chat-width-handle chat-width-handle-left"
+					@ref="resizeHandleLeft" data-chat-resize="left"
+					role="separator" aria-orientation="vertical"
+					aria-label="@Loc["chat.content_resize_left"]"
+					aria-valuemin="@ChatContentWidth.Min" aria-valuemax="@ChatContentWidth.Max"
+					aria-valuenow="@_effectiveContentWidth"
+					title="@Loc["chat.content_resize_hint"]"
+					@onkeydown="OnContentResizeKeyDownAsync"
+					@ondblclick="ResetContentWidthAsync">
+					<span class="chat-width-grip" aria-hidden="true"></span>
+				</button>
+			</div>
+			<div class="chat-width-rail chat-width-rail-right">
+				<button type="button" class="chat-width-handle chat-width-handle-right"
+					@ref="resizeHandleRight" data-chat-resize="right"
+					role="separator" aria-orientation="vertical"
+					aria-label="@Loc["chat.content_resize_right"]"
+					aria-valuemin="@ChatContentWidth.Min" aria-valuemax="@ChatContentWidth.Max"
+					aria-valuenow="@_effectiveContentWidth"
+					title="@Loc["chat.content_resize_hint"]"
+					@onkeydown="OnContentResizeKeyDownAsync"
+					@ondblclick="ResetContentWidthAsync">
+					<span class="chat-width-grip" aria-hidden="true"></span>
+				</button>
+			</div>
+		}
+
+		<div class="chat-input-wrap">
 		@if (pendingImages.Count > 0 || uploadingImages)
 		{
 			<div class="chat-input-attachments">
@@ -703,6 +874,7 @@
 				</button>
 			}
 		</div>
+		</div>
 	</div>
 
 	@* 拖动图像进入聊天区时的投放提示层：显示状态由 JS 在根元素上切换 class 控制 *@
@@ -731,11 +903,31 @@
 	[Parameter]
 	public string? RootClass { get; set; }
 
+	/// <summary>中央消息区与输入区共享的最大宽度（px）。</summary>
+	[Parameter]
+	public int ContentWidth { get; set; } = 768;
+
+	/// <summary>是否显示中央内容区两侧的宽度调整手柄。</summary>
+	[Parameter]
+	public bool ResizableContent { get; set; }
+
+	/// <summary>双击手柄或回退时使用的默认宽度（px）。</summary>
+	[Parameter]
+	public int DefaultContentWidth { get; set; } = 768;
+
+	/// <summary>用户在拖拽、键盘调整或双击复位后请求的新宽度（已通过范围校验）。</summary>
+	[Parameter]
+	public EventCallback<int> ContentWidthChanged { get; set; }
+
 	ElementReference ChatMainElement;
 	ElementReference inputArea;
 
 	/// <summary>拖放区根元素（接收拖入的图像）。</summary>
 	ElementReference pageElement;
+
+	/// <summary>中央内容区左右宽度调整手柄。</summary>
+	ElementReference resizeHandleLeft;
+	ElementReference resizeHandleRight;
 
 	/// <summary>包含 file input 的元素（拖入 / 粘贴的文件由它交给 InputFile）。</summary>
 	ElementReference attachHost;
@@ -748,6 +940,8 @@
 	bool isUserAtBottom = true;
 	bool _hasRendered;
 	bool _skipNextInput;
+	bool _contentResizeRegistered;
+	int _effectiveContentWidth = 768;
 
 	/// <summary>
 	/// 传给 JS 的回调引用：滚动跟随状态由 JS 在滚动事件里判定，
@@ -812,6 +1006,20 @@
 		? $"background-image: url('{backgroundUrl}'); background-size: cover; background-position: center;"
 		: null;
 
+	/// <summary>页面根元素的内联样式：背景图与中央内容区宽度变量。</summary>
+	private string PageStyle
+	{
+		get
+		{
+			var width = $"--chat-content-width: {ChatContentWidth.Format(_effectiveContentWidth)}px;";
+			return BackgroundStyle is { Length: > 0 } background ? $"{background} {width}" : width;
+		}
+	}
+
+	private int ResolvedDefaultContentWidth => ChatContentWidth.IsValid(DefaultContentWidth)
+		? DefaultContentWidth
+		: ChatContentWidth.Default;
+
 	protected override void OnInitialized()
 	{
 		if (bool.TryParse(KVData.Read("App", "auto_scroll_down"), out var autoscroll))
@@ -820,6 +1028,25 @@
 
 	protected override void OnParametersSet()
 	{
+		if (!ChatContentWidth.IsValid(DefaultContentWidth))
+		{
+			Logger.LogWarning(
+				"[ChatViewShell] Default content width {Width} is outside [{Min}, {Max}]; using {Fallback}.",
+				DefaultContentWidth, ChatContentWidth.Min, ChatContentWidth.Max, ChatContentWidth.Default);
+		}
+
+		if (ChatContentWidth.IsValid(ContentWidth))
+		{
+			_effectiveContentWidth = ContentWidth;
+		}
+		else
+		{
+			_effectiveContentWidth = ResolvedDefaultContentWidth;
+			Logger.LogWarning(
+				"[ChatViewShell] Content width {Width} is outside [{Min}, {Max}]; using {Fallback}.",
+				ContentWidth, ChatContentWidth.Min, ChatContentWidth.Max, _effectiveContentWidth);
+		}
+
 		// 上下文替换（切换对话 / 宿主重新加载 Agent）时迁移订阅，
 		// 并把输入框写入能力重新登记到新的上下文上。
 		if (!ReferenceEquals(_subscribedContext, ViewContext))
@@ -855,6 +1082,7 @@
 			_selfRef = DotNetObjectReference.Create(this);
 			await RegisterImageDropAsync();
 			await RegisterScrollTrackingAsync();
+			await RegisterContentResizeAsync();
 		}
 
 		if (editingTitle && focusTitlePending)
@@ -917,6 +1145,34 @@
 		}
 	}
 
+	private async Task RegisterContentResizeAsync()
+	{
+		if (!ResizableContent || _selfRef == null) return;
+
+		try
+		{
+			var options = new
+			{
+				min = ChatContentWidth.Min,
+				max = ChatContentWidth.Max,
+				defaultWidth = ResolvedDefaultContentWidth
+			};
+			await JS.InvokeVoidAsync(
+				"chatContentResize.attach",
+				pageElement,
+				resizeHandleLeft,
+				resizeHandleRight,
+				_selfRef,
+				options);
+			_contentResizeRegistered = true;
+		}
+		catch (Exception ex)
+		{
+			// JS 属于边界层：脚本缺失或电路断开时手柄无法拖拽，但键盘操作与其余功能不受影响。
+			Logger.LogError(ex, "[ChatViewShell] Failed to register central content width resizing.");
+		}
+	}
+
 	/// <summary>
 	/// JS 在滚动越过「接近底部」阈值时回调（只在状态翻转时触发）。
 	/// 只有这里会因滚动触发重渲染，而不是每个 scroll 事件都触发一次。
@@ -930,12 +1186,72 @@
 		return InvokeAsync(StateHasChanged);
 	}
 
+	/// <summary>JS 在拖拽结束（pointerup）时回调，把最终宽度交给宿主保存。</summary>
+	[JSInvokable]
+	public Task OnContentResizeCommitted(int width)
+		=> InvokeAsync(() => CommitContentWidthAsync(width));
+
+	private async Task OnContentResizeKeyDownAsync(KeyboardEventArgs e)
+	{
+		var next = e.Key switch
+		{
+			"ArrowLeft" or "ArrowDown" => Math.Clamp(
+				_effectiveContentWidth - ChatContentWidth.KeyboardStep, ChatContentWidth.Min, ChatContentWidth.Max),
+			"ArrowRight" or "ArrowUp" => Math.Clamp(
+				_effectiveContentWidth + ChatContentWidth.KeyboardStep, ChatContentWidth.Min, ChatContentWidth.Max),
+			"Home" => ChatContentWidth.Min,
+			"End" => ChatContentWidth.Max,
+			_ => _effectiveContentWidth
+		};
+		if (next == _effectiveContentWidth) return;
+
+		await CommitContentWidthAsync(next);
+	}
+
+	private Task ResetContentWidthAsync() => CommitContentWidthAsync(ResolvedDefaultContentWidth);
+
+	private async Task CommitContentWidthAsync(int width)
+	{
+		if (!ChatContentWidth.IsValid(width))
+		{
+			Logger.LogWarning(
+				"[ChatViewShell] Ignored invalid content width {Width}; expected {Min}-{Max}.",
+				width, ChatContentWidth.Min, ChatContentWidth.Max);
+			return;
+		}
+
+		// JS 拖拽期间直接改 CSS 变量以获得实时反馈；落点与参数更新由宿主统一驱动。
+		if (width == _effectiveContentWidth) return;
+		await ContentWidthChanged.InvokeAsync(width);
+	}
+
 	public async ValueTask DisposeAsync()
 	{
 		DiscardPendingImages();
 
 		if (_selfRef != null)
 		{
+			if (_contentResizeRegistered)
+			{
+				try
+				{
+					await JS.InvokeVoidAsync("chatContentResize.detach", pageElement);
+				}
+				catch (JSDisconnectedException)
+				{
+					// 电路已断开：监听随页面一起消失，无需清理
+				}
+				catch (ObjectDisposedException)
+				{
+					// JS 运行时已释放：同上
+				}
+				catch (Exception ex)
+				{
+					Logger.LogError(ex, "[ChatViewShell] Failed to unregister content width resizing.");
+				}
+				_contentResizeRegistered = false;
+			}
+
 			try
 			{
 				await JS.InvokeVoidAsync("chatScroll.unsubscribe", ChatMainElement);

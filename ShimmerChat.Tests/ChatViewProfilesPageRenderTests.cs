@@ -55,6 +55,12 @@ public class ChatViewProfilesPageRenderTests
         html.Should().Contain("chatview-standard-expand-toolresult");
         html.Should().Contain("chatview.standard.config.tool_display_normal");
         html.Should().Contain("chatview.standard.config.tool_display_aggregated");
+        html.Should().Contain("chatview.standard.config.appearance");
+        html.Should().Contain("chatview-standard-ai-bubble");
+        html.Should().Contain("chatview-standard-show-username");
+        html.Should().Contain("chatview.standard.config.ai_bubble_hint");
+        html.Should().Contain("chatview.standard.config.show_user_name_hint");
+        html.Should().Contain("chatview.standard.config.width_hint");
 
         // 页面加载时默认配置文件已懒创建并带有标准界面的默认配置。
         var stored = profiles.GetAll().Single();

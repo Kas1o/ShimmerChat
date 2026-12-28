@@ -24,6 +24,27 @@
 	</div>
 
 	<div class="cfg-field cfg-span-12">
+		<label class="su-label">@Loc["chatview.standard.config.appearance"]</label>
+
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-ai-bubble"
+				checked="@config.AiBubbleEnabled"
+				@onchange="OnAiBubbleChanged" />
+			<label for="chatview-standard-ai-bubble">@Loc["chatview.standard.config.ai_bubble"]</label>
+		</div>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.ai_bubble_hint"]</p>
+
+		<div class="cfg-check-row">
+			<input type="checkbox" id="chatview-standard-show-username"
+				checked="@config.ShowUserName"
+				@onchange="OnShowUserNameChanged" />
+			<label for="chatview-standard-show-username">@Loc["chatview.standard.config.show_user_name"]</label>
+		</div>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.show_user_name_hint"]</p>
+		<p class="cfg-field-hint">@Loc["chatview.standard.config.width_hint"]</p>
+	</div>
+
+	<div class="cfg-field cfg-span-12">
 		<label class="su-label">@Loc["chatview.standard.config.default_expand"]</label>
 
 		<div class="cfg-check-row">
@@ -71,6 +92,12 @@
 
 	private Task OnToolResultExpandedChanged(ChangeEventArgs e)
 		=> SetFlagAsync(e, static (config, value) => config.ToolResultExpandedByDefault = value);
+
+	private Task OnAiBubbleChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.AiBubbleEnabled = value);
+
+	private Task OnShowUserNameChanged(ChangeEventArgs e)
+		=> SetFlagAsync(e, static (config, value) => config.ShowUserName = value);
 
 	private async Task SetFlagAsync(ChangeEventArgs e, Action<StandardChatViewConfig, bool> setter)
 	{

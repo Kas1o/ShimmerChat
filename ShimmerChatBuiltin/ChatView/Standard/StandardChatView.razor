@@ -1,6 +1,7 @@
 @using ShimmerChatLib.ChatView
 @using ShimmerChatBuiltin.ChatView.Common
 @inject IKVDataService KVData
+@inject ILogger<StandardChatView> Logger
 @implements IChatView
 @attribute [ChatView("standard", "chatview.standard", DescriptionKey = "chatview.standard.desc", Icon = "💬", Order = 0, IsDefault = true, ConfigType = typeof(StandardChatViewConfig), EditorType = typeof(StandardChatViewConfigEditor))]
 
@@ -9,8 +10,32 @@
 	配置文件选项可以：
 	- 把工具调用展示切换为「聚合」：连续的 AI / 工具结果消息合并成回合气泡，工具调用集中到折叠活动块；
 	- 设置思考 / 工具调用 / 工具结果默认是否展开。
+	- 关闭 AI 气泡包裹时，AI 回复直接铺在背景上并占满内容列；用户消息默认不显示昵称。
 	原独立注册的聚合界面已并入这里的「聚合工具调用」选项，不再作为单独对话界面注册。
 *@
+
+<style>
+	/* ── 默认无气泡的 AI 回复 ────────────────────────
+	   与 DeepSeek Harness 等以阅读为中心的对话布局一致：AI 回复直接落在页面背景上，
+	   占满中央内容列，让宽表格、代码与长文本获得完整可用宽度；开启“AI 气泡包裹”后
+	   移除这两个类的作用，恢复 ChatViewShell 的卡片气泡外观。 */
+	.chatview-standard.chatview-ai-flat .chat-msg-ai {
+		align-self: stretch;
+		width: 100%; max-width: 100%; min-width: 0;
+		margin: var(--su-space-3) 0;
+		padding: 2px var(--su-space-2);
+		background: transparent;
+		border: none;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.chatview-standard.chatview-ai-flat .chat-msg-ai > .chat-msg-head {
+		padding: 0 var(--su-space-1);
+	}
+	.chatview-standard.chatview-ai-flat .chat-msg-ai .chat-msg-body {
+		max-width: 100%;
+	}
+</style>
 
 @if (AggregatedToolCalls)
 {
@@ -140,7 +165,11 @@
 	var activeIndex = Context.IsGenerating() ? units.Count - 1 : -1;
 }
 
-<ChatViewShell ViewContext="Context" RootClass="@RootClass">
+<ChatViewShell ViewContext="Context" RootClass="@RootClass"
+	ContentWidth="@_contentWidth"
+	ResizableContent="true"
+	DefaultContentWidth="@ChatContentWidth.Default"
+	ContentWidthChanged="@OnContentWidthChanged">
 	@if (AggregatedToolCalls)
 	{
 		@for (int i = 0; i < units.Count; i++)
@@ -156,6 +185,7 @@
 			else
 			{
 				<ChatMessageBubble Context="Context" message="unit.Messages[0]"
+					ShowUserName="Config.ShowUserName"
 					ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 					ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 					ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -166,6 +196,7 @@
 	{
 		<Virtualize Items="Context.Chat.Messages" Context="message">
 			<ChatMessageBubble Context="Context" message="message"
+				ShowUserName="Config.ShowUserName"
 				ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 				ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 				ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -176,6 +207,7 @@
 		@foreach (var message in Context.Messages)
 		{
 			<ChatMessageBubble Context="Context" message="message"
+				ShowUserName="Config.ShowUserName"
 				ThinkingExpandedByDefault="Config.ThinkingExpandedByDefault"
 				ToolCallExpandedByDefault="Config.ToolCallExpandedByDefault"
 				ToolResultExpandedByDefault="Config.ToolResultExpandedByDefault" />
@@ -191,13 +223,43 @@
 
 	private bool AggregatedToolCalls => Config.ToolCallDisplayMode == StandardToolCallDisplayMode.Aggregated;
 
-	private string RootClass => AggregatedToolCalls ? "chatview-standard chatview-aggregated" : "chatview-standard";
+	private string RootClass
+	{
+		get
+		{
+			var classes = "chatview-standard";
+			if (AggregatedToolCalls) classes += " chatview-aggregated";
+			classes += Config.AiBubbleEnabled ? " chatview-ai-bubble" : " chatview-ai-flat";
+			return classes;
+		}
+	}
 
 	private bool virtualize;
+	private int _contentWidth = ChatContentWidth.Default;
 
 	protected override void OnInitialized()
 	{
 		if (bool.TryParse(KVData.Read("App", "virtualize"), out var virt))
 			virtualize = virt;
+
+		var storedWidth = KVData.Read(ChatContentWidth.SpaceId, ChatContentWidth.Key);
+		if (storedWidth is null) return;
+
+		if (ChatContentWidth.TryParse(storedWidth, out var width))
+		{
+			_contentWidth = width;
+			return;
+		}
+
+		Logger.LogWarning(
+			"[StandardChatView] Ignored invalid persisted content width '{StoredWidth}'; using default {DefaultWidth}.",
+			storedWidth, ChatContentWidth.Default);
+	}
+
+	/// <summary>拖拽、键盘调整或双击复位后回写窗口级显示偏好。</summary>
+	private void OnContentWidthChanged(int width)
+	{
+		_contentWidth = width;
+		KVData.Write(ChatContentWidth.SpaceId, ChatContentWidth.Key, ChatContentWidth.Format(width));
 	}
 }

@@ -703,7 +703,7 @@ public sealed class MyViewConfig : IChatViewConfig
 - `ConfigType` / `EditorType` 必须成对声明；配置类型必须是实现 `IChatViewConfig` 且有公共无参构造函数的非抽象类，编辑器必须继承 `ChatViewConfigEditorBase` 且非抽象。只声明一个或类型非法会在扫描时记录错误并跳过该界面。二者都缺省的旧插件界面为兼容仍会加载，但以只读空配置（`EmptyChatViewConfig` + `EmptyChatViewConfigEditor`）运行并记录告警。
 - Agent 引用的配置文件不存在、基底界面 `Id` 未注册（例如插件被移除）或配置 JSON 非法时，宿主会显式回退到默认配置文件 / 默认配置，在聊天页显示警告并记录日志；不会静默当成成功。
 - 消息的 Markdown→HTML 渲染仍走 `IMessageDisplayService`（可注入），与渲染修改管线保持独立。
-- 复用 `ChatViewShell` 时，消息正文（`.chat-msg-body`）内的图片会等比缩放到气泡宽度以内，超宽表格与行间公式在各自容器里横向滚动；渲染管线产出的任意 HTML 都不会撑破气泡。
+- 复用 `ChatViewShell` 时，消息正文（`.chat-msg-body`）内的图片会等比缩放到气泡宽度以内，超宽表格与行间公式在各自容器里横向滚动；渲染管线产出的任意 HTML 都不会撑破气泡。Markdown 表格会带统一的表头、行分割线与最小列宽，`.chat-table-scroll` 包裹层由 `MarkdownRenderNode` 输出，原始 HTML 表格则由表格自身兜底滚动。
 - 滚动跟随状态由 `ChatViewShell` 的 JS 侧监听维护：只有「跟随 / 不跟随」翻转时才回调 .NET 触发重渲染，
   不要给消息区再加 `@onscroll` 处理器——每个 scroll 事件往返服务端会让整段对话按消息数重渲染一遍。
 - 自行渲染消息正文时应把 `allowCacheWrites: !message.IsStreaming` 传给 `IMessageDisplayService.Render`；

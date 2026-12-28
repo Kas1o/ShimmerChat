@@ -131,6 +131,8 @@ public class ChatViewRegistryContractTests
             ThinkingExpandedByDefault = true,
             ToolCallExpandedByDefault = true,
             ToolResultExpandedByDefault = true,
+            AiBubbleEnabled = true,
+            ShowUserName = true,
             ToolCallDisplayMode = ShimmerChatBuiltin.ChatView.Standard.StandardToolCallDisplayMode.Aggregated
         };
         var json = ChatViewConfigCodec.Serialize(configured);

@@ -46,7 +46,10 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
             {
                 var builder = new MarkdownPipelineBuilder();
                 if (k.PipeTables)
+                {
                     builder.UsePipeTables();
+                    builder.Extensions.Add(new TableScrollMarkdownExtension());
+                }
                 if (k.Math)
                     builder.UseKatexMath(new KatexMathRenderer(k.MathOutput));
                 return builder.Build();

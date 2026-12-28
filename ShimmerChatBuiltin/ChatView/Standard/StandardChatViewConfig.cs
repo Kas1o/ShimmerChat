@@ -15,8 +15,9 @@ public enum StandardToolCallDisplayMode
 }
 
 /// <summary>
-/// 标准对话界面的配置文件选项。原杂项设置里的三个默认折叠开关在这里改成正向的默认展开开关，
-/// 默认全部折叠以保持旧默认行为；工具调用的普通 / 聚合展示也在这里选择。
+/// 标准对话界面的配置文件选项。原杂项设置里的三个默认折叠开关在这里改成正向的默认展开开关；
+/// 工具调用的普通 / 聚合展示与消息外观也在这里选择。
+/// 中央内容区宽度属于窗口级显示偏好，由对话页直接拖拽并保存到 KV，不放进可复制的配置文件。
 /// </summary>
 public sealed class StandardChatViewConfig : IChatViewConfig
 {
@@ -28,4 +29,16 @@ public sealed class StandardChatViewConfig : IChatViewConfig
 
 	[JsonConverter(typeof(StringEnumConverter))]
 	public StandardToolCallDisplayMode ToolCallDisplayMode { get; set; } = StandardToolCallDisplayMode.Normal;
+
+	/// <summary>
+	/// 是否用卡片气泡包裹 AI 回复。默认关闭，让回复直接铺在背景上，
+	/// 长文本、代码与宽表格能充分利用中央内容区。
+	/// </summary>
+	public bool AiBubbleEnabled { get; set; }
+
+	/// <summary>
+	/// 是否在用户消息头部显示用户名。默认关闭，避免昵称干扰阅读；
+	/// 分支导航与消息操作不受此开关影响。
+	/// </summary>
+	public bool ShowUserName { get; set; }
 }

@@ -140,6 +140,31 @@ public class MarkdownRenderNodeTests
         var html = Render("| a | b |\n| - | - |\n| 1 | 2 |");
 
         html.Should().Contain("<table");
+        html.Should().Contain("<div class=\"chat-table-scroll\">");
+        html.IndexOf("<div class=\"chat-table-scroll\">", StringComparison.Ordinal)
+            .Should().BeLessThan(html.IndexOf("<table", StringComparison.Ordinal));
+        html.IndexOf("</table>", StringComparison.Ordinal)
+            .Should().BeLessThan(html.IndexOf("</div>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PipeTables_PreserveColumnAlignmentInsideScrollContainer()
+    {
+        var html = Render("| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |");
+
+        html.Should().Contain("text-align: left");
+        html.Should().Contain("text-align: center");
+        html.Should().Contain("text-align: right");
+        html.Should().Contain("chat-table-scroll");
+    }
+
+    [Fact]
+    public void RawHtmlTable_IsNotWrappedByMarkdownExtension()
+    {
+        var html = Render("<table><tr><td>raw</td></tr></table>");
+
+        html.Should().Contain("<table>");
+        html.Should().NotContain("chat-table-scroll");
     }
 
     [Fact]

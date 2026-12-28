@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using SharperLLM.API;
@@ -117,10 +118,13 @@ public class ChatViewRenderTests
         ToolResultMessage("grep body", "c2"),
         AssistantMessage("final answer"));
 
-    private static async Task<string> RenderAsync<TComponent>(ChatViewContext context)
+    private static async Task<string> RenderAsync<TComponent>(
+        ChatViewContext context,
+        Action<Mock<IKVDataService>>? configureKv = null,
+        ILogger<StandardChatView>? standardViewLogger = null)
         where TComponent : IComponent
     {
-        using var provider = BuildServices();
+        using var provider = BuildServices(configureKv, standardViewLogger);
         await using var renderer = new HtmlRenderer(provider, NullLoggerFactory.Instance);
 
         return await renderer.Dispatcher.InvokeAsync(async () =>
@@ -131,7 +135,9 @@ public class ChatViewRenderTests
         });
     }
 
-    private static ServiceProvider BuildServices()
+    private static ServiceProvider BuildServices(
+        Action<Mock<IKVDataService>>? configureKv = null,
+        ILogger<StandardChatView>? standardViewLogger = null)
     {
         var display = new Mock<IMessageDisplayService>();
         display
@@ -155,6 +161,7 @@ public class ChatViewRenderTests
 
         var kv = new Mock<IKVDataService>();
         kv.Setup(k => k.Read(It.IsAny<string>(), It.IsAny<string>())).Returns((string?)null);
+        configureKv?.Invoke(kv);
 
         var images = new Mock<IImageAttachmentService>();
         images.Setup(i => i.GetDisplayUrl(It.IsAny<MessageImage>())).Returns("/userimages/rendered.png");
@@ -173,6 +180,8 @@ public class ChatViewRenderTests
         services.AddSingleton(Mock.Of<IMessageStoreService>());
         services.AddSingleton(Mock.Of<IPopupService>());
         services.AddSingleton(Mock.Of<IJSRuntime>());
+        if (standardViewLogger != null)
+            services.AddSingleton(standardViewLogger);
         return services.BuildServiceProvider();
     }
 
@@ -610,5 +619,126 @@ public class ChatViewRenderTests
 
         CountOccurrences(html, "<details class=\"chat-activity\" open>").Should().Be(1);
         html.Should().Contain("final answer");
+    }
+
+    [Fact]
+    public async Task StandardChatView_DefaultAppearance_IsFlatAiWithoutUserNameButKeepsActions()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("hello"), AssistantMessage("answer"))),
+            configureKv: kv => kv.Setup(k => k.Read("User", "username")).Returns("Alice"));
+
+        html.Should().Contain("class=\"chat-page chatview-standard chatview-ai-flat\"");
+        html.Should().Contain(".chatview-standard.chatview-ai-flat .chat-msg-ai");
+        html.Should().Contain("background: transparent;");
+        // 昵称被隐藏，但助手名称、分支与消息操作都不受影响。
+        html.Should().NotContain(">Alice</span>");
+        html.Should().Contain(">TestAgent</span>");
+        html.Should().Contain("data-tip=\"BUTTON_EDIT\"");
+        html.Should().Contain("data-tip=\"BUTTON_COPY\"");
+    }
+
+    [Fact]
+    public async Task StandardChatView_ProfileOptions_ControlAiBubbleAndUserNameDisplay()
+    {
+        var config = new StandardChatViewConfig
+        {
+            AiBubbleEnabled = true,
+            ShowUserName = true
+        };
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("hello"), AssistantMessage("answer")), viewConfig: config),
+            configureKv: kv => kv.Setup(k => k.Read("User", "username")).Returns("Alice"));
+
+        html.Should().Contain("class=\"chat-page chatview-standard chatview-ai-bubble\"");
+        html.Should().NotContain("class=\"chat-page chatview-standard chatview-ai-flat\"");
+        html.Should().Contain(">Alice</span>");
+        html.Should().Contain(">TestAgent</span>");
+    }
+
+    [Fact]
+    public async Task StandardChatView_AggregatedToolCalls_FollowsAiBubbleAndUserNameOptions()
+    {
+        var defaultHtml = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("first"), AssistantMessage("answer")), viewConfig: AggregatedViewConfig()));
+        defaultHtml.Should().Contain("class=\"chat-page chatview-standard chatview-aggregated chatview-ai-flat\"");
+
+        var configured = AggregatedViewConfig();
+        configured.AiBubbleEnabled = true;
+        var bubbleHtml = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("first"), AssistantMessage("answer")), viewConfig: configured));
+        bubbleHtml.Should().Contain("class=\"chat-page chatview-standard chatview-aggregated chatview-ai-bubble\"");
+        bubbleHtml.Should().NotContain("class=\"chat-page chatview-standard chatview-aggregated chatview-ai-flat\"");
+    }
+
+    [Fact]
+    public async Task StandardChatView_RendersResizableCentralColumnWithAccessibleHandles()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("short reply"))));
+
+        // 默认宽度同时约束消息区与输入区，并由两个手柄对称调整。
+        html.Should().Contain("--chat-content-width: 960px");
+        html.Should().Contain("max-width: min(var(--chat-content-width, 768px), 100%)");
+        CountOccurrences(html, "class=\"chat-width-handle chat-width-handle-").Should().Be(2);
+        CountOccurrences(html, "role=\"separator\"").Should().Be(2);
+        CountOccurrences(html, "aria-orientation=\"vertical\"").Should().Be(2);
+        CountOccurrences(html, "aria-valuemin=\"480\"").Should().Be(2);
+        CountOccurrences(html, "aria-valuemax=\"1600\"").Should().Be(2);
+        CountOccurrences(html, "aria-valuenow=\"960\"").Should().Be(2);
+        html.Should().Contain("class=\"chat-width-handle chat-width-handle-left\"");
+        html.Should().Contain("class=\"chat-width-handle chat-width-handle-right\"");
+        html.Should().Contain("data-chat-resize=\"left\"");
+        html.Should().Contain("data-chat-resize=\"right\"");
+        CountOccurrences(html, "title=\"chat.content_resize_hint\"").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task StandardChatView_RestoresPersistedContentWidth()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("reply"))),
+            configureKv: kv => kv
+                .Setup(k => k.Read(ChatContentWidth.SpaceId, ChatContentWidth.Key))
+                .Returns("1180"));
+
+        html.Should().Contain("--chat-content-width: 1180px");
+        CountOccurrences(html, "aria-valuenow=\"1180\"").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task StandardChatView_InvalidPersistedContentWidth_FallsBackAndLogsWarning()
+    {
+        var logger = new Mock<ILogger<StandardChatView>>();
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("reply"))),
+            configureKv: kv => kv
+                .Setup(k => k.Read(ChatContentWidth.SpaceId, ChatContentWidth.Key))
+                .Returns("99999"),
+            standardViewLogger: logger.Object);
+
+        html.Should().Contain("--chat-content-width: 960px");
+        CountOccurrences(html, "aria-valuenow=\"960\"").Should().Be(2);
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("Ignored invalid persisted content width")),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ChatViewShell_RendersScrollableTableStylesWithRowDividers()
+    {
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("ask"), AssistantMessage("| a | b |"))));
+
+        html.Should().Contain(".chat-table-scroll > table");
+        html.Should().Contain("min-width: 150px");
+        html.Should().Contain("border-bottom: var(--su-border-size) solid var(--su-border-0)");
+        html.Should().Contain("table tbody tr:nth-child(even) td");
+        html.Should().Contain("table tbody tr:hover td");
     }
 }

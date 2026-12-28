@@ -25,7 +25,10 @@
 			@if (ShowSender)
 			{
 				<span class="chat-msg-sender">
-					<span class="chat-msg-sender-name">@sender</span>
+					@if (ShowUserName || message.sender != ShimmerChatLib.Sender.User)
+					{
+						<span class="chat-msg-sender-name">@sender</span>
+					}
 					@if (HasSiblingBranches)
 					{
 						<span class="chat-msg-ver">@(SiblingIndex + 1)/@Siblings.Count</span>
@@ -203,6 +206,13 @@
 	/// <summary>是否显示发送者与单条消息操作（聚合模式的分段设为 false）。</summary>
 	[Parameter]
 	public bool ShowSender { get; set; } = true;
+
+	/// <summary>
+	/// 是否在用户消息头部显示用户名（标准界面的“显示用户名”开关）。
+	/// 关闭时仅隐藏昵称文本，分支切换与消息操作仍然保留；其他角色的发送者标签不受影响。
+	/// </summary>
+	[Parameter]
+	public bool ShowUserName { get; set; } = true;
 
 	/// <summary>是否显示操作条（复制 / 编辑 / 删除等）。</summary>
 	[Parameter]

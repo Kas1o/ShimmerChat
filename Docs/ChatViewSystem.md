@@ -69,18 +69,42 @@ public sealed class StandardChatViewConfig : IChatViewConfig
     public bool ToolCallExpandedByDefault { get; set; }
     public bool ToolResultExpandedByDefault { get; set; }
     public StandardToolCallDisplayMode ToolCallDisplayMode { get; set; } = Normal;
+    public bool AiBubbleEnabled { get; set; }      // 默认 false
+    public bool ShowUserName { get; set; }         // 默认 false
 }
 ```
 
-- `ToolCallDisplayMode = Normal`：逐条消息一个气泡（原标准界面的行为，默认）。
-- `ToolCallDisplayMode = Aggregated`：连续的 AI / 工具结果消息合并为回合气泡，
+- `ToolCallDisplayMode = Normal`：逐条消息单独显示（是否用气泡包裹由 `AiBubbleEnabled` 控制，默认）。
+- `ToolCallDisplayMode = Aggregated`：连续的 AI / 工具结果消息合并为回合（默认无气泡，可开启气泡），
   工具调用集中到可折叠的「工具调用活动」块（原聚合界面的行为）。
+- `AiBubbleEnabled = false`（默认）：AI 回复直接铺在页面背景上，占满中央内容列，
+  适合长文本、代码与宽表格；`true` 时恢复卡片气泡（普通与聚合模式均生效）。
+- `ShowUserName = false`（默认）：用户消息上方不显示昵称，仅隐藏用户名称文本；
+  助手 / 工具 / 系统标签、分支切换与消息操作仍保留。`true` 时显示用户配置的昵称。
+- 表格由 `MarkdownRenderNode` 输出 `.chat-table-scroll` 横向滚动容器（原始 HTML 表格无该容器时
+  由表格自身滚动）。聊天外壳给表格统一的边框、表头底色、行分割线、悬浮高亮与最小列宽
+  `150px`，宽表在容器内横向滚动，不再挤压列宽。
 - 三个默认展开选项取代了杂项设置中的「思考 / 工具调用 / 工具结果默认折叠」：
   默认仍全部折叠；`ToolCallExpandedByDefault` 同时让历史回合的活动块默认展开，
   进行中的回合始终展开（用户手动开合后以用户操作为准）。
 - 默认配置文件首次创建时会把旧 KV 的 `App/thinking_collapsed`、
   `App/toolcall_collapsed`、`App/toolresult_collapsed` 读取一次作为这三个选项的初始值；
   之后配置完全由配置文件承载。杂项设置页不再显示或写入这三项。
+
+### 中央内容区宽度
+
+- 宽度是**窗口级布局偏好**，不随 `ChatViewProfile` 复制，保存在 KV
+  `App/chat_content_width`（十进制整数 px，`ChatContentWidth` 为唯一常量来源）。
+- 取值范围 `480–1600`，默认 `960`：消息列与输入区共用 `--chat-content-width`，
+  窗口更窄时由 CSS `min(..., 100%)` 自适应，不产生横向滚动。
+- 标准界面通过 `ChatViewShell` 的 `ContentWidth` / `ResizableContent` / `ContentWidthChanged`
+  接入，中央区域左右两侧提供可聚焦的 `role="separator"` 手柄：
+  - 按住拖动（鼠标 / 触控笔 / 触屏，`pointer` 事件 + pointer capture）：JS 直接改 CSS 变量实时
+    对称调整，松手才回调 `OnContentResizeCommitted` 并写入 KV；
+  - 聚焦后方向键每次 `32px`，`Home` / `End` 到最窄 / 最宽，双击恢复默认宽度；拖动中收到
+    `pointercancel` / `lostpointercapture` 时取消并恢复拖动前宽度；
+  - 持久化值非法（非整数、超出范围）时 `StandardChatView` 记录 `LogWarning` 并显式回退默认宽度。
+- 宽度拖拽仅显示视觉与布局变化，不改写对话数据、消息树或当前配置文件的 `ConfigJson`。
 
 ## 4. 解析与显式回退
 
@@ -117,5 +141,11 @@ public sealed class StandardChatViewConfig : IChatViewConfig
   校验 `Context` 参数、配置类型与编辑器类型合法、配置编解码成功与失败路径、本地化 Key。
 - `ShimmerChat.Tests/ChatViewProfileServiceTests.cs`：默认配置文件懒创建与旧显示选项一次性读取、
   旧 `ChatViewId` 不迁移且不写回、配置 CRUD 与强类型解析、缺失配置文件 / 基底 / 配置 / 存储损坏的显式回退。
-- `ShimmerChat.Tests/ChatViewRenderTests.cs`：普通 / 聚合工具调用选项、三个默认展开选项对渲染结果的控制。
+- `ShimmerChat.Tests/ChatViewRenderTests.cs`：普通 / 聚合工具调用选项、AI 气泡与用户名默认外观
+  及开关、表格滚动与分割线样式、宽度手柄无障碍属性、持久宽度恢复与非法值回退。
+- `ShimmerChat.Tests/ChatContentWidthInteractionTests.cs`：bUnit 键盘微调、JS 拖拽落点持久化、
+  双击复位与越界回调拒绝。
+- `ShimmerChatLib.Tests/ChatContentWidthTests.cs`：宽度解析边界与显式失败。
 - `ShimmerChatBuiltin.Tests/ChatView/ChatTurnGroupingTests.cs`：聚合工具调用模式的分组逻辑。
+- `ShimmerChatBuiltin.Tests/Render/MarkdownRenderNodeTests.cs`：表格滚动容器包裹、列对齐保留、
+  原始 HTML 表格不重复包裹。
