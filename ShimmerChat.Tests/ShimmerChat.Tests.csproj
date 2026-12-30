@@ -10,7 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="bunit" Version="2.9.0" />
+    <!-- 2.16.x 与 HtmlSanitizer 11 传递引入的 AngleSharp 1.11 接口兼容；
+         2.9.0 编译时绑定的 AngleSharp 1.7 缺少新接口成员，会导致 bUnit 运行期 TypeLoadException。 -->
+    <PackageReference Include="bunit" Version="2.16.3" />
     <PackageReference Include="FluentAssertions" Version="6.12.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
     <PackageReference Include="Moq" Version="4.20.72" />

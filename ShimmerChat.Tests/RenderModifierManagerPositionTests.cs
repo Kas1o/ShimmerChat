@@ -31,7 +31,7 @@ public class RenderModifierManagerPositionTests
             .Setup(p => p.GetImplementingTypes(typeof(IRenderModifierNode)))
             .Returns([
                 typeof(RenderSequenceNode), typeof(RenderCallNode), typeof(RenderIfNode),
-                typeof(MarkdownRenderNode), typeof(CapturingRenderNode)
+                typeof(MarkdownRenderNode), typeof(HtmlSanitizeNode), typeof(CapturingRenderNode)
             ]);
 
         var serializer = new RenderModifierNodeSerializer(
@@ -70,6 +70,45 @@ public class RenderModifierManagerPositionTests
 
         thinking.Should().Be("**bold**");
         thinkingLog.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DefaultPreset_SanitizesUntrustedHtmlInBodyAndThinking()
+    {
+        var (manager, _, _) = Build();
+        const string payload =
+            "<img src=\"https://example.com/a.png\" onerror=\"alert(1)\">" +
+            "<script>alert(2)</script><p>safe</p>";
+
+        var (body, _) = manager.RenderWithLog(null, payload, null,
+            allowCacheWrites: true, RenderPosition.Body);
+        var (thinking, _) = manager.RenderWithLog(null, payload, null,
+            allowCacheWrites: true, RenderPosition.Thinking);
+
+        body.Should().NotContain("onerror");
+        body.Should().NotContain("<script");
+        body.Should().Contain("<p>safe</p>");
+
+        thinking.Should().NotContain("onerror");
+        thinking.Should().NotContain("<script");
+        thinking.Should().Contain("<p>safe</p>");
+        // 思维链不做 Markdown 渲染，但同样必须经过清理。
+        thinking.Should().NotContain("<strong>");
+    }
+
+    [Fact]
+    public void DefaultPreset_IsolatesCssInBody()
+    {
+        var (manager, _, _) = Build();
+
+        var (body, _) = manager.RenderWithLog(null,
+            "<style>body { display: none } .card { color: red }</style><div class=\"card\">x</div>",
+            null, allowCacheWrites: true, RenderPosition.Body);
+
+        body.Should().Contain("data-html-scope=\"");
+        body.Should().Contain("html-sanitize-scope");
+        body.Should().Contain("[data-html-scope=\"");
+        body.Should().NotContain("body { display: none }");
     }
 
     [Fact]

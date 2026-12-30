@@ -191,6 +191,8 @@ ShimmerChat/
 - [KStyleMath](https://github.com/Kas1o/KStyleMath) — MIT（KaTeX 0.19.1 的 C# 移植）
 - [LiteDB](https://github.com/mbdavid/LiteDB) — MIT
 - [Markdig](https://github.com/xoofx/markdig) — BSD-2-Clause
+- [HtmlSanitizer](https://github.com/mganss/HtmlSanitizer) — MIT
+- [AngleSharp](https://github.com/AngleSharp/AngleSharp) / [AngleSharp.Css](https://github.com/AngleSharp/AngleSharp.Css) — MIT
 - [Meziantou.Framework.SyntaxHighlighting](https://github.com/meziantou/Meziantou.Framework) — MIT
 - [Newtonsoft.Json](https://github.com/JamesNK/Newtonsoft.Json) — MIT
 - [Microsoft.CodeAnalysis.CSharp / Microsoft.CodeAnalysis.CSharp.Scripting](https://github.com/dotnet/roslyn) — MIT

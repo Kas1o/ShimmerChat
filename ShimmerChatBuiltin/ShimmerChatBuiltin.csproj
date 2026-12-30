@@ -12,6 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="HtmlSanitizer" Version="11.0.113" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="LiteDB" Version="5.0.21" />
     <PackageReference Include="Meziantou.Framework.SyntaxHighlighting" Version="1.0.6" />

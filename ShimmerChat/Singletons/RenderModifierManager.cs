@@ -204,7 +204,11 @@ namespace ShimmerChat.Singletons
                                 Position = RenderPosition.Body,
                                 Then = new RenderModifierNodeWrapper(
                                     new MarkdownRenderNode(), "Markdown Render")
-                            }, "Only Body")
+                            }, "Only Body"),
+                            // 正文与思维链都可能是模型产出的不可信 HTML：正文在 Markdown
+                            // 之后清理，思维链保持原文形态只做清理。必须排在 SVG 直出与
+                            // 代码高亮之前。
+                            new RenderModifierNodeWrapper(new HtmlSanitizeNode(), "HTML Sanitizer")
                         ]
                     }, "Default"))
             });

@@ -299,20 +299,57 @@ public class RenderNodeException : Exception
 | `RenderSequenceNode` | 顺序执行子节点，各子节点通过 `GetContent`/`UpdateContent` 读写内容 |
 | `RenderIfNode` | 按 `RenderNodeExecutionContext.Position` 分支：命中执行 `Then`，否则执行 `Else`（可留空） |
 | `MarkdownRenderNode` | Markdown → HTML 渲染（基于 Markdig，可配置 PipeTables 与数学公式） |
+| `HtmlSanitizeNode` | 清理消息 HTML（脚本、事件处理器、危险标签与 URL），隔离内嵌 CSS 作用域，保护代码输出；**必须排在 Markdown 之后、SVG 直出 / 代码高亮 / 代码块工具条之前** |
 | `CodeHighlightNode` | 给围栏代码块加语法高亮，**必须排在 Markdown 渲染之后**；可配置跳过着色的语言（默认 `svg,mermaid`）与最大块长度 |
 | `CodeBlockActionsNode` | 给代码块加语言标签与复制 / 下载按钮（行为在 `wwwroot/js/code-block-actions.js`，事件委托）；可配置跳过的语言（默认 `svg,mermaid`，与高亮节点共用默认值）；与高亮节点先后顺序无关 |
 | `SvgRenderNode` | 把代码块中的 SVG（含根节点为 `<svg>` 的 XML）替换为渲染后的图片卡片，可选复制 / 下载；**必须排在 Markdown 之后、代码高亮 / 代码块工具条之前** |
 | `RegexReplaceNode` | 正则表达式替换（IgnoreCase/Multiline/Singleline） |
 | `RenderCallNode` | 引用 `RenderModifierPreset`，通过 `context.Env.Serializer` + `KVData` 加载 |
 
-默认预设为 `RenderSequenceNode → RenderIfNode(Position = Body, Then = MarkdownRenderNode)`：
-只有消息正文做 Markdown 渲染，思维链等位置原样通过。需要恢复旧的「所有位置都 Markdown」行为时，
+默认预设为 `RenderSequenceNode → [RenderIfNode(Position = Body, Then = MarkdownRenderNode), HtmlSanitizeNode]`：
+只有消息正文做 Markdown 渲染，思维链等位置不做 Markdown，但**所有位置都会经过 `HtmlSanitizeNode` 清理**，
+避免思维链等区域直接注入未清理的 HTML。需要恢复旧的「所有位置都 Markdown」行为时，
 把 `RenderIfNode` 的 `Then` 直接换成 `MarkdownRenderNode`（或把 `MarkdownRenderNode` 提到 `RenderIfNode` 之前）。
 
 「跳过语言」的语义在两处一致：`CodeHighlightNode.SkipLanguages` 与 `CodeBlockActionsNode.SkipLanguages`
 都按 `<code>` 的 `language-xxx` / `lang-xxx` 识别（逗号、分号或空白分隔，大小写不敏感），默认值由
 `CodeBlockHtmlScanner.DefaultSkipLanguages` 单点定义。命中的代码块既不着色也不加工具条，整块原样保留给
 下游直出节点（SVG / Mermaid 等）；清空该配置即可恢复处理这些块。
+
+### HTML 安全清理与 CSS 隔离（HtmlSanitizeNode）
+
+`HtmlSanitizeNode` 在渲染管线的正文阶段清理模型产出的 HTML（基于 HtmlSanitizer + AngleSharp）：
+
+- **JS 清理**：移除 `<script>`、`<iframe>`、`<object>`、`<embed>`、`<link>`、`<meta>`、`<base>`、`<template>` 等
+  危险或会加载外部文档的标签；移除所有 `on*` 事件处理器、`srcdoc` 等属性；`href` / `src` 等 URL 属性按协议白名单过滤，
+  `javascript:`、`vbscript:`、`data:text/html`、`data:image/svg+xml` 等一律拒绝；内嵌 SVG 只放行绘制所需的子集
+  （不含 `foreignObject` / `use` / 动画元素），事件与脚本仍会被移除。
+- **CSS 隔离**：允许的 `<style>` 规则会被解析并重写——每条选择器加上本消息独有的
+  `[data-html-scope="<hash>"]` 前缀，`@keyframes` 名称改成 `hs-<hash>-kN` 并同步改写 `animation` / `animation-name`
+  引用（含内联 `style` 属性），`@media` / `@supports` / `@container` / `@layer` 递归处理且命名 layer 加作用域前缀。
+  `@import`、`@font-face`、`@page`、`@property`、命名 `@layer` 语句等会影响全局环境或加载外部资源的规则被丢弃。
+  `style` 属性由白名单属性与危险值过滤（`expression()`、`behavior`、`-moz-binding`、危险 `url(...)` 等会被移除），
+  输出包在 `<div class="html-sanitize-scope" data-html-scope="...">` 容器里，并用带 `!important` 的
+  `position: relative; isolation: isolate; contain: layout style;` 把定位与层叠限制在消息内。
+- **内容清理**：按白名单保留常见排版标签、表格、`details` / `summary`、MathML 公式（含 `annotation`）以及
+  KStyleMath `KatexHtml` 使用的内联 SVG 绘制子集；`class`、`aria-*`、`data-html-scope` 等必要属性放行。
+- **代码输出保护**：在清理前按标签级扫描保护 `<pre>` / `<code>` 区域；内容只包含安全代码标签
+  （`pre` / `code` / `span` / `br` / `wbr`，属性仅 `class`）时整段原样保留，Markdig 的实体编码、缩进空白、
+  语法高亮 `hljs-*` span 都不会被重新序列化。代码块里展示的 `&lt;script&gt;`、`<style>` 等示例文本因此不会误删；
+  若代码标签内混入了真实的活动元素（如未转义的 `<script>`），该区域会改走正常清理而不是原样恢复。
+
+节点属性：
+
+| 属性 | 默认 | 行为 |
+|------|------|------|
+| `AllowStyleTags` | `true` | 保留并隔离 `<style>`；关闭时移除所有 `<style>` 标签且不包作用域容器 |
+| `AllowInlineStyles` | `true` | 保留并清理 `style` 属性；关闭时移除所有 `style` 属性 |
+| `AllowDataImages` | `true` | 只放行 png / jpeg / gif / webp / bmp / avif 的 base64 `data:` 图片；关闭时拒绝所有 `data:` URL |
+
+清理后的输出是幂等的：同一份 HTML 再次经过节点时复用已有作用域 id，输出保持一致。
+为了不破坏代码块，**`HtmlSanitizeNode` 必须排在 `MarkdownRenderNode` 之后，且排在 `SvgRenderNode` /
+`CodeHighlightNode` / `CodeBlockActionsNode` 之前**——后三者产出的复制 / 下载按钮、SVG 模板与高亮 span
+不应再经过 HTML 重序列化。
 
 ### SVG 直出（SvgRenderNode）
 

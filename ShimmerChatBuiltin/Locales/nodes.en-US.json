@@ -69,6 +69,8 @@
   "node.post_csharp_script.desc": "Directly runs a trusted C# script at this position with read/write access to this round's response, conversation and loop control state (ResponseText / ResponseMessage / LoopDirective / SharedState, etc.). Scripts run in-process with full trust and no sandbox; compilation failures and exceptions fail explicitly, and runtime failures do not roll back side effects that already happened.",
   "node.markdown_render": "Markdown Render",
   "node.markdown_render.desc": "Renders message text to HTML with Markdig, with pipe tables and math formulas (KStyleMath) as toggles",
+  "node.html_sanitize": "HTML Sanitizer",
+  "node.html_sanitize.desc": "Sanitizes message HTML: removes scripts, event handlers and dangerous tags / URLs, and confines embedded stylesheets and @keyframes to the message scope so CSS cannot leak into the page. Code block and inline code source display is preserved verbatim. Must run after Markdown Render and before SVG Render / Code Highlight / Code Block Actions",
   "node.render_if": "Render If",
   "node.render_if.desc": "Chooses a branch by render position. The default tree uses it to limit Markdown rendering to the message body, leaving thinking and other positions untouched.",
   "node.code_highlight": "Code Highlight",
