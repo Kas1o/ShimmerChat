@@ -10,6 +10,7 @@ using SharperLLM.Util;
 using ShimmerChatBuiltin.ChatView.Standard;
 using ShimmerChatLib;
 using ShimmerChatLib.ChatView;
+using ShimmerChatLib.Components;
 using ShimmerChatLib.Generation;
 using ShimmerChatLib.Generation.ToolUi;
 using ShimmerChatLib.Interface;
@@ -121,10 +122,12 @@ public class ChatViewRenderTests
     private static async Task<string> RenderAsync<TComponent>(
         ChatViewContext context,
         Action<Mock<IKVDataService>>? configureKv = null,
-        ILogger<StandardChatView>? standardViewLogger = null)
+        ILogger<StandardChatView>? standardViewLogger = null,
+        IJSRuntime? jsRuntime = null,
+        ILogger<ChatViewShell>? chatViewShellLogger = null)
         where TComponent : IComponent
     {
-        using var provider = BuildServices(configureKv, standardViewLogger);
+        using var provider = BuildServices(configureKv, standardViewLogger, jsRuntime, chatViewShellLogger);
         await using var renderer = new HtmlRenderer(provider, NullLoggerFactory.Instance);
 
         return await renderer.Dispatcher.InvokeAsync(async () =>
@@ -137,7 +140,9 @@ public class ChatViewRenderTests
 
     private static ServiceProvider BuildServices(
         Action<Mock<IKVDataService>>? configureKv = null,
-        ILogger<StandardChatView>? standardViewLogger = null)
+        ILogger<StandardChatView>? standardViewLogger = null,
+        IJSRuntime? jsRuntime = null,
+        ILogger<ChatViewShell>? chatViewShellLogger = null)
     {
         var display = new Mock<IMessageDisplayService>();
         display
@@ -179,10 +184,33 @@ public class ChatViewRenderTests
         services.AddSingleton(interactions.Object);
         services.AddSingleton(Mock.Of<IMessageStoreService>());
         services.AddSingleton(Mock.Of<IPopupService>());
-        services.AddSingleton(Mock.Of<IJSRuntime>());
+        services.AddSingleton(jsRuntime ?? Mock.Of<IJSRuntime>());
         if (standardViewLogger != null)
             services.AddSingleton(standardViewLogger);
+        if (chatViewShellLogger != null)
+            services.AddSingleton(chatViewShellLogger);
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>
+    /// 模拟静态预渲染阶段的 JS 运行时：此时任何互操作调用都会像 Blazor Server 一样抛出异常。
+    /// </summary>
+    private sealed class StaticPrerenderJSRuntime : IJSRuntime
+    {
+        public List<string> Invocations { get; } = [];
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+            => throw CreateInteropException(identifier);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+            => throw CreateInteropException(identifier);
+
+        private InvalidOperationException CreateInteropException(string identifier)
+        {
+            Invocations.Add(identifier);
+            return new InvalidOperationException(
+                $"JavaScript interop call '{identifier}' cannot be issued while the component is being statically rendered.");
+        }
     }
 
     private static int CountOccurrences(string html, string needle)
@@ -788,5 +816,29 @@ public class ChatViewRenderTests
         html.Should().Contain("border-bottom: var(--su-border-size) solid var(--su-border-0)");
         html.Should().Contain("table tbody tr:nth-child(even) td");
         html.Should().Contain("table tbody tr:hover td");
+    }
+
+    [Fact]
+    public async Task ChatViewShell_StaticPrerenderDisposal_DoesNotInvokeJsInteropOrLogCleanupFailure()
+    {
+        var jsRuntime = new StaticPrerenderJSRuntime();
+        var shellLogger = new Mock<ILogger<ChatViewShell>>();
+
+        var html = await RenderAsync<StandardChatView>(
+            BuildContext(BuildChat(UserMessage("hello"))),
+            jsRuntime: jsRuntime,
+            chatViewShellLogger: shellLogger.Object);
+
+        html.Should().Contain("chat-page");
+        jsRuntime.Invocations.Should().BeEmpty(
+            "static prerender never runs OnAfterRenderAsync, so there are no JS listeners to detach");
+        shellLogger.Verify(
+            l => l.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
     }
 }

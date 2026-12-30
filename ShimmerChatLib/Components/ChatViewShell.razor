@@ -944,6 +944,8 @@
 	bool isUserAtBottom = true;
 	bool _hasRendered;
 	bool _skipNextInput;
+	bool _imageDropRegistered;
+	bool _scrollTrackingRegistered;
 	bool _contentResizeRegistered;
 	int _effectiveContentWidth = 768;
 
@@ -1126,6 +1128,7 @@
 		try
 		{
 			await JS.InvokeVoidAsync("chatImageDrop.attach", _imageDropKey, pageElement, attachHost);
+			_imageDropRegistered = true;
 		}
 		catch (Exception ex)
 		{
@@ -1140,6 +1143,7 @@
 		try
 		{
 			await JS.InvokeVoidAsync("chatScroll.subscribe", ChatMainElement, _selfRef);
+			_scrollTrackingRegistered = true;
 		}
 		catch (Exception ex)
 		{
@@ -1233,29 +1237,29 @@
 	{
 		DiscardPendingImages();
 
-		if (_selfRef != null)
+		if (_contentResizeRegistered)
 		{
-			if (_contentResizeRegistered)
+			try
 			{
-				try
-				{
-					await JS.InvokeVoidAsync("chatContentResize.detach", pageElement);
-				}
-				catch (JSDisconnectedException)
-				{
-					// 电路已断开：监听随页面一起消失，无需清理
-				}
-				catch (ObjectDisposedException)
-				{
-					// JS 运行时已释放：同上
-				}
-				catch (Exception ex)
-				{
-					Logger.LogError(ex, "[ChatViewShell] Failed to unregister content width resizing.");
-				}
-				_contentResizeRegistered = false;
+				await JS.InvokeVoidAsync("chatContentResize.detach", pageElement);
 			}
+			catch (JSDisconnectedException)
+			{
+				// 电路已断开：监听随页面一起消失，无需清理
+			}
+			catch (ObjectDisposedException)
+			{
+				// JS 运行时已释放：同上
+			}
+			catch (Exception ex)
+			{
+				Logger.LogError(ex, "[ChatViewShell] Failed to unregister content width resizing.");
+			}
+			_contentResizeRegistered = false;
+		}
 
+		if (_scrollTrackingRegistered)
+		{
 			try
 			{
 				await JS.InvokeVoidAsync("chatScroll.unsubscribe", ChatMainElement);
@@ -1272,27 +1276,34 @@
 			{
 				Logger.LogError(ex, "[ChatViewShell] Failed to unsubscribe from chat scroll state.");
 			}
-
-			_selfRef.Dispose();
-			_selfRef = null;
+			_scrollTrackingRegistered = false;
 		}
 
-		try
+		// 只有成功挂载过监听才需要注销；静态预渲染实例从未执行 OnAfterRender，
+		// 此时调用 JS 会触发「静态渲染期间禁止 JS 互操作」异常。
+		if (_imageDropRegistered)
 		{
-			await JS.InvokeVoidAsync("chatImageDrop.detach", _imageDropKey);
+			try
+			{
+				await JS.InvokeVoidAsync("chatImageDrop.detach", _imageDropKey);
+			}
+			catch (JSDisconnectedException)
+			{
+				// 电路已断开：监听随页面一起消失，无需清理
+			}
+			catch (ObjectDisposedException)
+			{
+				// JS 运行时已释放：同上
+			}
+			catch (Exception ex)
+			{
+				Logger.LogError(ex, "[ChatViewShell] Failed to unregister image drop/paste handling.");
+			}
+			_imageDropRegistered = false;
 		}
-		catch (JSDisconnectedException)
-		{
-			// 电路已断开：监听随页面一起消失，无需清理
-		}
-		catch (ObjectDisposedException)
-		{
-			// JS 运行时已释放：同上
-		}
-		catch (Exception ex)
-		{
-			Logger.LogError(ex, "[ChatViewShell] Failed to unregister image drop/paste handling.");
-		}
+
+		_selfRef?.Dispose();
+		_selfRef = null;
 
 		if (_subscribedContext == null) return;
 

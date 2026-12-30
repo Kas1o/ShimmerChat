@@ -111,6 +111,14 @@ public sealed class StandardChatViewConfig : IChatViewConfig
   - 持久化值非法（非整数、超出范围）时 `StandardChatView` 记录 `LogWarning` 并显式回退默认宽度。
 - 宽度拖拽仅显示视觉与布局变化，不改写对话数据、消息树或当前配置文件的 `ConfigJson`。
 
+### JS 监听的挂载与释放
+
+- `ChatViewShell` 的拖入 / 粘贴图像、滚动跟随与内容区宽度拖拽监听只在首次渲染后的
+  `OnAfterRenderAsync` 中挂载，并分别记录是否挂载成功。
+- `DisposeAsync` 只注销确实挂载成功的监听，之后释放 .NET 回调引用并解除对话上下文订阅；
+  未执行 `OnAfterRenderAsync` 的静态预渲染实例、或挂载失败的监听不会触发 JS 互操作。
+- 注销时若电路已断开或 JS 运行时已释放，清理失败会被视为无需清理；其它注销异常仍按错误记录。
+
 ## 4. 解析与显式回退
 
 `IChatViewProfileService.ResolveForAgent(agent)` / `Resolve(profileId)` 返回 `ResolvedChatView`：
@@ -147,9 +155,10 @@ public sealed class StandardChatViewConfig : IChatViewConfig
 - `ShimmerChat.Tests/ChatViewProfileServiceTests.cs`：默认配置文件懒创建与旧显示选项一次性读取、
   旧 `ChatViewId` 不迁移且不写回、配置 CRUD 与强类型解析、缺失配置文件 / 基底 / 配置 / 存储损坏的显式回退。
 - `ShimmerChat.Tests/ChatViewRenderTests.cs`：普通 / 聚合工具调用选项、AI 气泡、用户名与 Agent 名
-  默认外观及开关、表格滚动与分割线样式、宽度手柄无障碍属性与默认隐藏、持久宽度恢复与非法值回退。
+  默认外观及开关、表格滚动与分割线样式、宽度手柄无障碍属性与默认隐藏、持久宽度恢复与非法值回退、
+  静态预渲染释放时不调用 JS 互操作且不记录清理失败。
 - `ShimmerChat.Tests/ChatContentWidthInteractionTests.cs`：bUnit 键盘微调、JS 拖拽落点持久化、
-  双击复位与越界回调拒绝。
+  双击复位与越界回调拒绝、交互实例释放时已挂载的 JS 监听只注销一次。
 - `ShimmerChatLib.Tests/ChatContentWidthTests.cs`：宽度解析边界与显式失败。
 - `ShimmerChatBuiltin.Tests/ChatView/ChatTurnGroupingTests.cs`：聚合工具调用模式的分组逻辑。
 - `ShimmerChatBuiltin.Tests/Render/MarkdownRenderNodeTests.cs`：表格滚动容器包裹、列对齐保留、

@@ -200,4 +200,28 @@ public class ChatContentWidthInteractionTests
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task DisposingInteractiveShell_DetachesRegisteredJsListenersOnce()
+    {
+        var harness = Render();
+        using var _ = harness.Context;
+
+        var invocations = harness.Context.JSInterop.Invocations;
+        invocations.Identifiers.Should().Contain(
+            ["chatImageDrop.attach", "chatScroll.subscribe", "chatContentResize.attach"]);
+
+        var shell = harness.Cut.FindComponent<ShimmerChatLib.Components.ChatViewShell>().Instance;
+        await harness.Cut.InvokeAsync(() => shell.DisposeAsync().AsTask());
+
+        invocations["chatImageDrop.detach"].Should().ContainSingle();
+        invocations["chatScroll.unsubscribe"].Should().ContainSingle();
+        invocations["chatContentResize.detach"].Should().ContainSingle();
+
+        // bUnit 释放根组件时会再次调用 DisposeAsync；已注销的监听不得重复注销。
+        await harness.Cut.InvokeAsync(() => shell.DisposeAsync().AsTask());
+        invocations["chatImageDrop.detach"].Should().ContainSingle();
+        invocations["chatScroll.unsubscribe"].Should().ContainSingle();
+        invocations["chatContentResize.detach"].Should().ContainSingle();
+    }
 }
