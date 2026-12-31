@@ -49,6 +49,7 @@ window.agentSelectShortcuts = {
 // 弹窗打开时不触发，避免把重命名/删除弹窗里的输入误当作已提交。
 window.configPageShortcuts = {
     handler: null,
+    pendingSaveId: null,
     register(dotNetRef) {
         window.configPageShortcuts.unregister();
         window.configPageShortcuts.handler = (event) => {
@@ -58,11 +59,32 @@ window.configPageShortcuts = {
             if (!isSave || event.defaultPrevented) return;
             if (document.querySelector('.su-modal-mask')) return;
             event.preventDefault();
-            dotNetRef.invokeMethodAsync('SaveFromShortcut');
+
+            // 默认 @bind 的输入控件只在 change（失焦）时把新值写回 Blazor。
+            // 点击保存按钮时浏览器会先让输入框失焦，快捷键不会：若直接调用保存，
+            // 服务端保存的是失焦前的旧值，却仍提示“已保存”。这里先主动提交焦点
+            // 控件里待定的编辑，再在下一轮事件循环调用保存，让服务端先处理 change。
+            if (window.isEditableTarget()) {
+                document.activeElement.blur();
+            }
+
+            // 连续按快捷键时只保留最后一次保存，避免重复写入。
+            if (window.configPageShortcuts.pendingSaveId !== null) {
+                window.clearTimeout(window.configPageShortcuts.pendingSaveId);
+            }
+            window.configPageShortcuts.pendingSaveId = window.setTimeout(() => {
+                window.configPageShortcuts.pendingSaveId = null;
+                dotNetRef.invokeMethodAsync('SaveFromShortcut')
+                    .catch(error => console.error('[configPageShortcuts] 保存调用失败。', error));
+            }, 0);
         };
         document.addEventListener('keydown', window.configPageShortcuts.handler);
     },
     unregister() {
+        if (window.configPageShortcuts.pendingSaveId !== null) {
+            window.clearTimeout(window.configPageShortcuts.pendingSaveId);
+            window.configPageShortcuts.pendingSaveId = null;
+        }
         if (!window.configPageShortcuts.handler) return;
         document.removeEventListener('keydown', window.configPageShortcuts.handler);
         window.configPageShortcuts.handler = null;
