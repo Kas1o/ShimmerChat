@@ -262,5 +262,81 @@ namespace ShimmerChatLib
             LegacyCurrentVersionIndex = 0;
             LegacyOrder = -1;
         }
+
+        /// <summary>
+        /// 把消息自身的文本字段规范为合法 UTF-16，返回替换的未配对代理项数量。
+        /// 持久化前调用：LiteDB 的 BSON 编码使用严格 UTF-8，未配对代理项会让整条消息写入失败。
+        /// 嵌套容器中的文本由存储层的 JSON 防护兜底，这里只处理 Message 直接持有的字段。
+        /// </summary>
+        internal int NormalizeInvalidUnicode()
+        {
+            int replaced = 0;
+
+            Content = Normalize(Content, ref replaced);
+            Thinking = NormalizeNullable(Thinking, ref replaced);
+            ApiMessageId = NormalizeNullable(ApiMessageId, ref replaced);
+
+            if (ToolCalls != null)
+            {
+                foreach (var call in ToolCalls)
+                {
+                    call.name = Normalize(call.name, ref replaced);
+                    call.id = Normalize(call.id, ref replaced);
+                    if (call.arguments != null)
+                        call.arguments = Normalize(call.arguments, ref replaced);
+                }
+            }
+
+            if (ProviderData != null)
+            {
+                foreach (var key in ProviderData.Keys.ToList())
+                {
+                    var normalizedKey = Normalize(key, ref replaced);
+                    var normalizedValue = Normalize(ProviderData[key], ref replaced);
+                    if (!ReferenceEquals(normalizedKey, key))
+                    {
+                        ProviderData.Remove(key);
+                        ProviderData[normalizedKey] = normalizedValue;
+                    }
+                    else if (!ReferenceEquals(normalizedValue, ProviderData[key]))
+                    {
+                        ProviderData[key] = normalizedValue;
+                    }
+                }
+            }
+
+            if (Images != null)
+            {
+                foreach (var image in Images)
+                {
+                    image.MimeType = Normalize(image.MimeType, ref replaced);
+                    if (image.Base64 != null)
+                        image.Base64 = Normalize(image.Base64, ref replaced);
+                    if (image.FileName != null)
+                        image.FileName = Normalize(image.FileName, ref replaced);
+                }
+            }
+
+            var normalizedSender = Normalize(sender ?? string.Empty, ref replaced);
+            if (!ReferenceEquals(normalizedSender, sender))
+                sender = normalizedSender;
+
+            return replaced;
+        }
+
+        private static string Normalize(string value, ref int replaced)
+        {
+            var normalized = UnicodeText.ReplaceUnpairedSurrogates(value, out var count);
+            replaced += count;
+            return normalized;
+        }
+
+        private static string? NormalizeNullable(string? value, ref int replaced)
+        {
+            if (value == null) return null;
+            var normalized = UnicodeText.ReplaceUnpairedSurrogates(value, out var count);
+            replaced += count;
+            return normalized;
+        }
     }
 }

@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.Scripting;
 using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
 using ShimmerChatBuiltin.CSharpScripting;
+using ShimmerChatLib;
 using ShimmerChatLib.Generation;
 
 namespace ShimmerChatBuiltin.CodeAct
@@ -211,11 +212,24 @@ namespace ShimmerChatBuiltin.CodeAct
             if (builder.Length == 0)
                 builder.Append("Code executed successfully (no output).");
 
-            var content = builder.ToString();
+            // 脚本可以用 Substring 按 UTF-16 码元截断外部文本，留下未配对的代理项；
+            // 这种字符串无法编码为 UTF-8/BSON，必须在返回给宿主前规范为合法文本。
+            var content = UnicodeText.ReplaceUnpairedSurrogates(builder.ToString(), out var replaced);
+            if (replaced > 0)
+            {
+                _env.DebugOutput.Write("CodeAct", "Unicode",
+                    $"Script result contained {replaced} unpaired UTF-16 surrogate(s); replaced with U+FFFD.");
+            }
+
             if (content.Length <= MaxResultChars)
                 return content;
 
-            return content[..MaxResultChars] +
+            // 截断点不能落在代理对中间，否则宿主持久化时仍会得到非法 UTF-16。
+            var cut = MaxResultChars;
+            if (cut > 0 && char.IsHighSurrogate(content[cut - 1]) && char.IsLowSurrogate(content[cut]))
+                cut--;
+
+            return content[..cut] +
                    $"\n[output truncated: {content.Length} chars total, limit is {MaxResultChars}]";
         }
 

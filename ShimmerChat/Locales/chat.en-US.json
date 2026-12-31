@@ -24,6 +24,7 @@
   "chat.chat_view_none": "No chat interface is available. Check that the built-in plugin library loaded correctly.",
   "chat.input_placeholder": "Type a message...  (Enter to send)",
   "chat.not_found": "Chat {0} / {1} Not Found",
+  "chat.load_failed": "Failed to load chat {0} / {1}: {2}",
   "chat.stop_error": "Error stopping generation",
   "chat.stop_warn_title": "Confirm Stop",
   "chat.stop_post_processing_warn": "Post-processing is in progress. Force stopping may result in incomplete data. Are you sure you want to stop?",

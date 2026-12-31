@@ -52,7 +52,20 @@ namespace ShimmerChatLib.Generation
 
             env.Chat.AddMessage(msg);
             if (env.MessageStore is { } store)
-                env.Chat.SaveMessage(store, msg);
+            {
+                try
+                {
+                    env.Chat.SaveMessage(store, msg);
+                }
+                catch
+                {
+                    // 节点先进入内存活动路径再落库；写入失败时必须撤销内存修改，
+                    // 否则上层继续保存父消息时会把未持久化的子节点写进 Children，
+                    // 留下重新加载时无法通过树校验的悬空引用。
+                    env.Chat.RollbackAppendedMessage(msg);
+                    throw;
+                }
+            }
             env.ChatMutated = true;
             return msg;
         }

@@ -423,7 +423,6 @@ namespace ShimmerChatLib
             catch
             {
                 RollbackAddedBranch(source, branch, previousActive);
-                TryDeleteStoredMessage(messageStore, branch);
                 throw;
             }
 
@@ -723,13 +722,6 @@ namespace ShimmerChatLib
                     "[Chat] Failed to {Action} for message {MessageId} while rolling back a failed edit in chat {ChatGuid}.",
                     what, messageId, Guid);
             }
-        }
-
-        private void TryDeleteStoredMessage(IMessageStoreService messageStore, Message message)
-        {
-            TryStoreAction(messageStore,
-                () => messageStore.DeleteMessage(Guid, message),
-                "delete the branch record", message.Id);
         }
 
         private void RollbackAddedBranch(Message source, Message branch, Guid? previousActive)
@@ -1036,17 +1028,80 @@ namespace ShimmerChatLib
         public void SaveMessage(IMessageStoreService messageStore, Message message)
         {
             EnsureWritable();
-            var existing = messageStore.GetMessage(Guid, message.Id);
-            if (existing != null)
-                messageStore.UpdateMessage(Guid, message);
-            else
-                messageStore.InsertMessage(Guid, message);
+            ArgumentNullException.ThrowIfNull(messageStore);
+            ArgumentNullException.ThrowIfNull(message);
 
-            // 节点自己的状态和父节点的 children/active child 是一个原子结构单元。
-            if (message.ParentId is Guid parentId && _allMessages.TryGetValue(parentId, out var parent))
-                messageStore.UpdateMessage(Guid, parent);
+            var replaced = message.NormalizeInvalidUnicode();
+            if (replaced > 0)
+            {
+                _logger?.LogWarning(
+                    "[Chat] Message {MessageId} in chat {ChatGuid} contained {Count} unpaired UTF-16 surrogate(s); " +
+                    "replaced with U+FFFD before persistence.",
+                    message.Id, Guid, replaced);
+            }
+
+            var existing = messageStore.GetMessage(Guid, message.Id);
+            var isNew = existing == null;
+            Message? parent = message.ParentId is Guid parentId
+                && _allMessages.TryGetValue(parentId, out var resolvedParent)
+                    ? resolvedParent
+                    : null;
+
+            try
+            {
+                if (isNew)
+                    messageStore.InsertMessage(Guid, message);
+                else
+                    messageStore.UpdateMessage(Guid, message);
+
+                // 节点自己的状态和父节点的 children/active child 是一个原子结构单元。
+                if (parent != null)
+                    messageStore.UpdateMessage(Guid, parent);
+            }
+            catch
+            {
+                // 父节点写入失败时，刚插入的子节点会成为存储里的孤儿（重新加载会因父节点
+                // 的 Children 与存储不一致而失败）。尽力撤销本次插入；补偿失败只记录，
+                // 不掩盖真正的写入异常。
+                if (isNew)
+                {
+                    TryStoreAction(messageStore,
+                        () => messageStore.DeleteMessage(Guid, message),
+                        "remove a newly inserted message after the parent write failed", message.Id);
+                }
+                throw;
+            }
 
             MessageCount = _allMessages.Count;
+            UpdateSummaryFromActivePath();
+        }
+
+        /// <summary>
+        /// 撤销一次刚由 <see cref="AddMessage"/> 追加到活动路径的节点。
+        /// 仅供持久化失败后的内存回滚使用：不触碰父节点之外的其它分支，也不写存储。
+        /// </summary>
+        internal void RollbackAppendedMessage(Message message)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            if (!_allMessages.TryGetValue(message.Id, out var existing) || !ReferenceEquals(existing, message))
+                throw new InvalidOperationException(
+                    $"Message '{message.Id}' is not the appended node in chat '{Guid}' and cannot be rolled back.");
+
+            if (message.ParentId is Guid parentId && _allMessages.TryGetValue(parentId, out var parent))
+            {
+                parent.Children.Remove(message.Id);
+                if (parent.ActiveChildId == message.Id)
+                    parent.ActiveChildId = parent.Children.Count > 0 ? parent.Children[^1] : null;
+            }
+            else
+            {
+                RootMessageIds.Remove(message.Id);
+                if (ActiveRootMessageId == message.Id)
+                    ActiveRootMessageId = RootMessageIds.Count > 0 ? RootMessageIds[^1] : null;
+            }
+
+            _allMessages.Remove(message.Id);
+            RebuildActivePath();
             UpdateSummaryFromActivePath();
         }
 
@@ -1228,6 +1283,14 @@ namespace ShimmerChatLib
 
             foreach (var node in _allMessages.Values)
             {
+                var missingChildren = node.Children.Where(id => !_allMessages.ContainsKey(id)).ToList();
+                if (missingChildren.Count > 0)
+                {
+                    node.Children.RemoveAll(id => !_allMessages.ContainsKey(id));
+                    Change($"node '{node.Id}' references missing child(ren) " +
+                           $"{string.Join(", ", missingChildren)}; removed the dangling reference(s)");
+                }
+
                 if (node.Children.Count <= 0)
                 {
                     if (node.ActiveChildId != null)

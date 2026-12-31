@@ -1260,6 +1260,67 @@ public class ChatTests
     }
 
     [Fact]
+    public void SaveMessage_NormalizesUnpairedSurrogateBeforePersisting()
+    {
+        var chat = new Chat { Name = "Test" };
+        var message = NewMessage(content: "标题" + '\uD83D' + "尾巴");
+        chat.AddMessage(message);
+
+        chat.SaveMessage(_msgStoreMock.Object, message);
+
+        message.Content.Should().Be("标题\uFFFD尾巴");
+        message.Content.Should().NotContain("\uD83D");
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, message), Times.Once);
+    }
+
+    [Fact]
+    public void SaveMessage_ParentUpdateFailure_CompensatesInsertedChildAndRethrows()
+    {
+        var chat = new Chat { Name = "Test" };
+        var root = NewMessage(content: "root");
+        var child = NewMessage(Sender.ToolResult, "result");
+        chat.AddMessage(root);
+        chat.AddMessage(child);
+        _msgStoreMock.Setup(m => m.UpdateMessage(chat.Guid, root))
+            .Throws(new IOException("parent write failed"));
+
+        var act = () => chat.SaveMessage(_msgStoreMock.Object, child);
+
+        act.Should().Throw<IOException>().WithMessage("parent write failed");
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, child), Times.Once);
+        _msgStoreMock.Verify(m => m.DeleteMessage(chat.Guid, child), Times.Once);
+    }
+
+    [Fact]
+    public void LoadAllMessages_DanglingChildReference_IsPrunedWithVisibleRecovery()
+    {
+        var chat = new Chat { Name = "Test" };
+        var root = NewMessage(content: "root");
+        var ai = NewMessage(Sender.AI, "last valid");
+        var missingChildId = Guid.NewGuid();
+        root.Children = [ai.Id];
+        root.ActiveChildId = ai.Id;
+        ai.ParentId = root.Id;
+        ai.Children = [missingChildId];
+        ai.ActiveChildId = missingChildId;
+        _msgStoreMock.Setup(m => m.GetMessageCount(chat.Guid)).Returns(2);
+        _msgStoreMock.Setup(m => m.GetMessages(chat.Guid, 0, 2)).Returns([root, ai]);
+
+        chat.LoadAllMessages(_msgStoreMock.Object, _kvDataMock.Object);
+
+        ai.Children.Should().BeEmpty();
+        ai.ActiveChildId.Should().BeNull();
+        chat.Messages.Should().Equal(root, ai);
+        chat.TotalMessageCount.Should().Be(2);
+        chat.LastMessagePreview.Should().Be("last valid");
+        chat.ValidateTree().Should().BeNull();
+        // 修复必须落库，而不是每次加载都重新丢弃一次悬空引用。
+        _msgStoreMock.Verify(m => m.DeleteAllMessages(chat.Guid), Times.Once);
+        _msgStoreMock.Verify(m => m.InsertMessage(chat.Guid, It.IsAny<Message>()), Times.Exactly(2));
+        _kvDataMock.Verify(k => k.Write("Chats", chat.Guid.ToString(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
     public void CreateTime_DefaultsToMinValue()
     {
         var chat = new Chat { Name = "Test" };

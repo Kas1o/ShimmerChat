@@ -130,6 +130,27 @@ public abstract class MessageStoreTreeTestBase : IDisposable
     }
 
     [Fact]
+    public void InsertAndUpdate_UnpairedSurrogatesInPayload_ArePersistedAsReplacementCharacters()
+    {
+        var store = CreateStore();
+        var chatGuid = Guid.NewGuid();
+        var message = NewMessage("标题" + '\uD83D' + "尾巴");
+        message.Metadata["nested"] = "前" + '\uDE00' + "后";
+
+        // 持久化边界不能把非法 UTF-16 交给严格 UTF-8 / BSON 编码器：那会直接抛异常，
+        // 让消息树只写进父节点引用而缺少子节点记录。
+        store.InsertMessage(chatGuid, message);
+
+        var loaded = store.GetMessage(chatGuid, message.Id)!;
+        loaded.Content.Should().Be("标题\uFFFD尾巴");
+        loaded.Metadata["nested"]!.ToString().Should().Be("前\uFFFD后");
+
+        loaded.Content = "更新" + '\uD83D';
+        store.UpdateMessage(chatGuid, loaded);
+        store.GetMessage(chatGuid, message.Id)!.Content.Should().Be("更新\uFFFD");
+    }
+
+    [Fact]
     public void Delete_RemovesOnlyRequestedNode()
     {
         var store = CreateStore();

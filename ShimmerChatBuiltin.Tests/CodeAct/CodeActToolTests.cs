@@ -649,6 +649,52 @@ public class CodeActToolTests
         result.ErrorCode.Should().Be(ToolErrorCodes.CodeCompilationError);
     }
 
+    [Fact]
+    public async Task Execute_ScriptOutputWithUnpairedSurrogate_IsNormalizedBeforeReturning()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+
+        // 脚本可以像真实故障中的 Substring 截断那样留下半个代理对；工具返回给宿主的
+        // 文本必须是合法 UTF-16，否则 BSON 持久化会失败。
+        var result = await tool.ExecuteAsync(
+            Args("""Print("A" + (char)0xD83D + "B");"""), CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().Contain("A\uFFFDB");
+        HasUnpairedSurrogate(result.Content!).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Execute_TruncationAtMaxResultChars_DoesNotSplitSurrogatePair()
+    {
+        var tool = new CodeActToolV2([], CreateEnv(), new TransientEnv());
+        var script = $"new string('a', {CodeActToolV2.MaxResultChars - 1}) + (char)0xD83D + (char)0xDE00 + \"tail\"";
+
+        var result = await tool.ExecuteAsync(Args(script), CancellationToken.None);
+
+        result.Status.Should().Be(ToolResultStatus.Completed);
+        result.Content.Should().StartWith(new string('a', CodeActToolV2.MaxResultChars - 1));
+        result.Content.Should().Contain("[output truncated:");
+        HasUnpairedSurrogate(result.Content!).Should().BeFalse();
+    }
+
+    private static bool HasUnpairedSurrogate(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]))
+            {
+                if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1])) return true;
+                i++;
+            }
+            else if (char.IsLowSurrogate(text[i]))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private sealed class StubToolV3 : IToolV3
     {
         private readonly Func<ToolInvocationContext, CancellationToken, Task<ToolResult>> _handler;

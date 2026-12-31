@@ -346,6 +346,53 @@ public class PostChatTests : PostNodeTestBase
     }
 
     [Fact]
+    public void Append_InsertFailure_RollsBackInMemoryTreeAndRethrows()
+    {
+        var ctx = CreateContext(new ChatMessage { Content = "x" });
+        StoreMock.Setup(s => s.InsertMessage(TestChat.Guid, It.IsAny<Message>()))
+            .Throws(new IOException("message encoding failed"));
+
+        var act = () => PostChat.Append(ctx.Env, new ChatMessage { Content = "tool output" }, Sender.ToolResult);
+
+        act.Should().Throw<IOException>().WithMessage("message encoding failed");
+        TestChat.Messages.Should().BeEmpty();
+        TestChat.TotalMessageCount.Should().Be(0);
+        TestChat.RootMessageIds.Should().BeEmpty();
+        TestChat.ActiveRootMessageId.Should().BeNull();
+        TestChat.LastMessagePreview.Should().BeEmpty();
+        TestChat.ValidateTree().Should().BeNull();
+        ctx.Env.ChatMutated.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Append_ParentUpdateFailure_RemovesInsertedChildAndRestoresActivePath()
+    {
+        var ctx = CreateContext(new ChatMessage { Content = "x" });
+        PostChat.Append(ctx.Env, new ChatMessage { Content = "root" }, Sender.User);
+        var root = TestChat.Messages.Single();
+        Message? insertedChild = null;
+        StoreMock.Setup(s => s.InsertMessage(TestChat.Guid, It.IsAny<Message>()))
+            .Callback<Guid, Message>((_, message) =>
+            {
+                if (message.Id != root.Id) insertedChild = message;
+            });
+        StoreMock.Setup(s => s.UpdateMessage(TestChat.Guid, It.Is<Message>(m => m.Id == root.Id)))
+            .Throws(new IOException("parent write failed"));
+
+        var act = () => PostChat.Append(ctx.Env, new ChatMessage { Content = "tool output" }, Sender.ToolResult);
+
+        act.Should().Throw<IOException>().WithMessage("parent write failed");
+        insertedChild.Should().NotBeNull();
+        TestChat.Messages.Should().Equal(root);
+        root.Children.Should().BeEmpty();
+        root.ActiveChildId.Should().BeNull();
+        TestChat.TotalMessageCount.Should().Be(1);
+        TestChat.LastMessagePreview.Should().Be("root");
+        TestChat.ValidateTree().Should().BeNull();
+        StoreMock.Verify(s => s.DeleteMessage(TestChat.Guid, insertedChild!), Times.Once);
+    }
+
+    [Fact]
     public void InsertAfter_KeepsPositionAndWrapsFollowingNode()
     {
         var ctx = CreateContext(new ChatMessage { Content = "x" });

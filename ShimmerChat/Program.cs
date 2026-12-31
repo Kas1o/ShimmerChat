@@ -156,6 +156,9 @@ builder.Services.AddSingleton<ILocService, LocService>();
 
 var app = builder.Build();
 
+// Chat 的恢复/写冲突告警走与其它服务相同的日志管线；未接线时这些告警会静默丢失。
+Chat.SetLogger(app.Services.GetRequiredService<ILogger<Chat>>());
+
 // 执行各仓库的存储后端迁移（如果配置要求）
 ExecuteStorageAutoMigration(app);
 
@@ -278,9 +281,12 @@ static void ConfigureStorageServices(
         [Path.Combine(AppContext.BaseDirectory, "KVData", ".migration_marker")]));
 
     // 两种实现始终注册：迁移服务需要同时访问源与目标仓库。
-    builder.Services.AddSingleton(_ => new FileMessageStoreService(paths.LocalChatMessageDirectory));
+    builder.Services.AddSingleton(sp => new FileMessageStoreService(
+        paths.LocalChatMessageDirectory,
+        sp.GetRequiredService<ILogger<FileMessageStoreService>>()));
     builder.Services.AddSingleton(sp => new LiteDBMessageStoreService(
-        sp.GetRequiredService<LiteDatabaseFactory>().Open(paths.ChatMessageDatabase)));
+        sp.GetRequiredService<LiteDatabaseFactory>().Open(paths.ChatMessageDatabase),
+        sp.GetRequiredService<ILogger<LiteDBMessageStoreService>>()));
     builder.Services.AddSingleton<IMessageStoreMigrationService, MessageStoreMigrationService>();
 
     builder.Services.AddSingleton(sp => new LocalFileStorageKVData(

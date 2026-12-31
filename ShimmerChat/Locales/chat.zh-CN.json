@@ -24,6 +24,7 @@
   "chat.chat_view_none": "没有可用的对话界面。请检查内置插件库是否加载正常。",
   "chat.input_placeholder": "输入消息... (Enter 发送)",
   "chat.not_found": "聊天 {0} / {1} 未找到",
+  "chat.load_failed": "聊天 {0} / {1} 加载失败：{2}",
   "chat.stop_error": "停止生成时出错",
   "chat.stop_warn_title": "确认停止",
   "chat.stop_post_processing_warn": "当前正在执行后处理管线，强行停止可能导致数据不完整。确定要停止吗？",

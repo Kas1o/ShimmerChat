@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using ShimmerChatLib;
 using ShimmerChatLib.Interface;
@@ -8,17 +9,19 @@ namespace ShimmerChat.Singletons
     public class FileMessageStoreService : IMessageStoreService
     {
         private readonly string _root;
+        private readonly ILogger<FileMessageStoreService>? _logger;
 
         public string RootPath => _root;
 
-        public FileMessageStoreService() : this(DataPaths.Current.LocalChatMessageDirectory)
+        public FileMessageStoreService() : this(DataPaths.Current.LocalChatMessageDirectory, null)
         {
         }
 
         /// <summary>指定根目录（测试用）。</summary>
-        public FileMessageStoreService(string root)
+        public FileMessageStoreService(string root, ILogger<FileMessageStoreService>? logger = null)
         {
             _root = root;
+            _logger = logger;
             if (!Directory.Exists(_root))
                 Directory.CreateDirectory(_root);
         }
@@ -139,10 +142,19 @@ namespace ShimmerChat.Singletons
             return Path.Combine(chatDir, $"{messageGuid}.json");
         }
 
-        private static void SaveMessageFile(string chatDir, Message message)
+        private void SaveMessageFile(string chatDir, Message message)
         {
             var msgPath = Path.Combine(chatDir, $"{message.Id}.json");
             var json = JsonConvert.SerializeObject(message, Formatting.Indented);
+            var normalized = UnicodeText.ReplaceUnpairedSurrogates(json, out var replaced);
+            if (replaced > 0)
+            {
+                _logger?.LogWarning(
+                    "[FileMessageStore] Message {MessageId} contained {Count} unpaired UTF-16 surrogate(s) " +
+                    "in its serialized payload; replaced with U+FFFD before writing {Path}.",
+                    message.Id, replaced, msgPath);
+                json = normalized;
+            }
             File.WriteAllText(msgPath, json);
         }
 

@@ -56,7 +56,16 @@
 
 @if(chat == null)
 {
-	<p>@Loc.Format("chat.not_found", AgentGuid, ChatGuid)</p>
+	@if (_loadErrorMessage != null)
+	{
+		<div class="su-alert su-alert-danger" role="alert">
+			<p>@Loc.Format("chat.load_failed", AgentGuid, ChatGuid, _loadErrorMessage)</p>
+		</div>
+	}
+	else
+	{
+		<p>@Loc.Format("chat.not_found", AgentGuid, ChatGuid)</p>
+	}
 }
 
 @code {
@@ -77,6 +86,8 @@
 
 	private Agent? agent;
 	private Chat? chat;
+	/// <summary>加载失败的具体原因；区分“确实不存在”与“存在但读取/校验失败”，避免把异常误报为未找到。</summary>
+	private string? _loadErrorMessage;
 
 	bool throwExceptionInsteadOfPopupErrorMessage = false;
 
@@ -662,6 +673,7 @@
 
 		agent = null;
 		chat = null;
+		_loadErrorMessage = null;
 		_viewContext = null;
 		_resolvedView = null;
 
@@ -705,6 +717,7 @@
 					ChatGuid, AgentGuid);
 				agent = null;
 				chat = null;
+				_loadErrorMessage = ex.Message;
 			}
 		}
 
