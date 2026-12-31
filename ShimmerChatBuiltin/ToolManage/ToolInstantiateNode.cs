@@ -4,7 +4,7 @@ namespace ShimmerChatBuiltin.ToolManage
 {
     /// <summary>
     /// 通过 IAutoCreateToolV2.Create(PersistentEnv) 实例化工具并加入 Tools 列表。
-    /// 只处理实现了 IAutoCreateToolV2 的类型。
+    /// 只处理实现了 IAutoCreateToolV2 的类型；一个节点只添加它选择的那一个工具。
     /// </summary>
     [NodeInfo("node.instantiate_tool", Icon = "⚙", Color = "var(--node-tool)", CategoryKeys = ["category.tool"])]
     public class ToolInstantiateNode : IPreGenerationNode
@@ -33,7 +33,7 @@ namespace ShimmerChatBuiltin.ToolManage
             switch (result.Status)
             {
                 case ToolCreateStatus.Ok when result.Tool != null:
-                    context.Env.Transient.Tools.AddWithCompanions(result.Tool, context.Env.Persistent);
+                    context.Env.Transient.Tools.Add(result.Tool);
                     return Task.FromResult(NodeResult.SuccessResult());
 
                 case ToolCreateStatus.CapabilityUnavailable:

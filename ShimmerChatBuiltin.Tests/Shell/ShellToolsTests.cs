@@ -314,30 +314,6 @@ public class ShellToolsTests
         gone.ErrorCode.Should().Be(ToolErrorCodes.TargetNotFound);
     }
 
-    [Fact]
-    public void ShellTools_AddCompanionsAndDeduplicateThem()
-    {
-        var env = new PersistentEnv
-        {
-            KVData = Mock.Of<IKVDataService>(),
-            ToolRegistry = Mock.Of<IToolRegistry>(),
-            Serializer = Mock.Of<IPreGenerationNodeSerializer>(),
-            LocService = Mock.Of<ILocService>(),
-            DebugOutput = Mock.Of<IDebugOutputService>(),
-            Chat = new Chat { Name = "companions" },
-            Agent = Agent.Create("agent", "")
-        };
-
-        var tools = new List<IToolV2>();
-        tools.AddWithCompanions(new RunCmdTool(), env);
-        tools.AddWithCompanions(new RunBashTool(), env);
-
-        tools.Select(t => t.GetDefinition().name).Should().Contain([
-            "run_cmd", "run_bash", "shell_wait", "shell_terminate"
-        ]);
-        tools.Select(t => t.GetDefinition().name).Should().OnlyHaveUniqueItems();
-    }
-
     private static string ExtractRunId(string message)
     {
         var match = Regex.Match(message, @"Run ID:\s*(sh-[0-9a-f]+)");

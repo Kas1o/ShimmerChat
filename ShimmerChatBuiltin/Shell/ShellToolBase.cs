@@ -15,10 +15,10 @@ namespace ShimmerChatBuiltin.Shell;
 /// <c>Kill(entireProcessTree: true)</c>，然后由执行节点把取消继续向上传播。
 /// 每次调用必须由 AI 给出 <c>timeout_seconds</c>；超时策略默认 abort（杀进程树并返回
 /// <see cref="ToolErrorCodes.Timeout"/>），也可选 wait_for_ai：保留进程并返回 run_id，
-/// 由后续 <c>shell_wait</c> / <c>shell_terminate</c> 工具确认继续或终止。
+/// 由同一轮显式启用的 <c>shell_wait</c> / <c>shell_terminate</c> 工具确认继续或终止。
 /// </para>
 /// </summary>
-public abstract class ShellToolBase : IToolV3, IToolWithCompanions
+public abstract class ShellToolBase : IToolV3
 {
     internal const int MaxOutputCharsPerStream = 64_000;
     internal static readonly TimeSpan KillWaitLimit = TimeSpan.FromSeconds(5);
@@ -49,8 +49,6 @@ public abstract class ShellToolBase : IToolV3, IToolWithCompanions
 
     /// <summary>设置具体 Shell 的 FileName 与参数，命令文本保持原样。</summary>
     protected abstract void ConfigureStartInfo(ProcessStartInfo startInfo, string command);
-
-    public IEnumerable<IToolV2> CreateCompanions(PersistentEnv env) => [new ShellWaitTool(), new ShellTerminateTool()];
 
     public Tool GetDefinition() => new()
     {

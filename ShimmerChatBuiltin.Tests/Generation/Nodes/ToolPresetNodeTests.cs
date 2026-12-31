@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using SharperLLM.FunctionCalling;
+using ShimmerChatBuiltin.Shell;
 using ShimmerChatBuiltin.ToolManage;
 
 namespace ShimmerChatBuiltin.Tests.Generation.Nodes;
@@ -150,5 +151,33 @@ public class ToolPresetNodeTests : NodeTestBase
 
         result.Success.Should().BeTrue();
         ctx.Env.Transient.Tools.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PresetWithShellCommandTool_DoesNotAutoAddWaitOrTerminate()
+    {
+        var registry = new StubToolRegistry()
+            .Register("tool.run_powershell", typeof(RunPowerShellTool))
+            .SetInstance(typeof(RunPowerShellTool), new RunPowerShellTool());
+        var presets = new List<ToolPreset>
+        {
+            new()
+            {
+                Id = "p0",
+                Name = "shell",
+                IsDefault = true,
+                EnabledToolTypeNames = ["tool.run_powershell"]
+            }
+        };
+        KvMock.Setup(k => k.Read("ToolPresets", "__presets__"))
+            .Returns(JsonConvert.SerializeObject(presets));
+        var node = new ToolPresetNode { PresetId = "" };
+        var env = new PreGenerationEnv(CreateEnvWithRegistry(registry));
+        var ctx = new PreNodeExecutionContext(env);
+
+        var result = await node.ExecuteAsync(ctx);
+
+        result.Success.Should().BeTrue();
+        ctx.Env.Transient.Tools.Select(t => t.GetDefinition().name).Should().Equal("run_powershell");
     }
 }

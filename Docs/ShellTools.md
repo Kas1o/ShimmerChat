@@ -24,15 +24,18 @@
 可执行文件不存在（例如未安装 `pwsh` / `bash`）时启动失败返回 `TOOL_SERVICE_ERROR`，并明确带上尝试的
 可执行文件名称；不会悄悄换用 `powershell.exe` 或 `sh`。
 
-启用任意一个 Shell 命令工具时，工具加载器会自动把配套的 **`shell_wait`** 和 **`shell_terminate`**
-加入同一轮工具列表（按名称去重，也可手动启用）：
+每个 `ToolInstantiateNode` 只添加它选择的**一个**工具，不会自动追加其它工具；`ToolPresetNode`
+也只按预设里列出的类型逐个加载。需要超时确认或终止时，必须在同一轮显式启用下面两个独立工具
+（`shell_wait`、`shell_terminate` 各自实现 `IAutoCreateToolV2`，可用工具预设勾选，也可各自用一个实例化节点）：
 
-| 配套工具 | 作用 |
-|----------|------|
-| `shell_wait` | 等待 `timeout_strategy=wait_for_ai` 留下的运行；需要 `run_id` 和必填 `timeout_seconds`。进程退出则返回最终退出码/输出并移除登记；仍运行则再次返回 `TOOL_TIMEOUT` 与同一个 `run_id`。 |
-| `shell_terminate` | 终止指定 `run_id` 的整个进程树并返回输出；若进程已自行退出则返回最终结果。 |
+| 工具名 | 类 | 作用 |
+|--------|----|------|
+| `shell_wait` | `ShellWaitTool` | 等待 `timeout_strategy=wait_for_ai` 留下的运行；需要 `run_id` 和必填 `timeout_seconds`。进程退出则返回最终退出码/输出并移除登记；仍运行则再次返回 `TOOL_TIMEOUT` 与同一个 `run_id`。 |
+| `shell_terminate` | `ShellTerminateTool` | 终止指定 `run_id` 的整个进程树并返回输出；若进程已自行退出则返回最终结果。 |
 
-配套工具不需要（也不依赖）具体的 Shell 类型：它们只按 `run_id` 操作登记表。
+这两个工具不需要（也不依赖）具体的 Shell 类型：它们只按 `run_id` 操作登记表。
+只启用 Shell 命令工具而使用 `timeout_strategy=wait_for_ai` 时，模型拿到 `run_id` 后没有可用工具继续确认或终止；
+因此旧预设或旧 Agent 若依赖过自动追加，需要手动勾选或实例化这两个工具。
 
 ---
 
@@ -118,8 +121,7 @@ Exit code: 0
 | `ShimmerChatBuiltin/Shell/RunWindowsPowerShellTool.cs` | `run_windows_powershell` |
 | `ShimmerChatBuiltin/Shell/RunPowerShellTool.cs` | `run_powershell` |
 | `ShimmerChatBuiltin/Shell/RunBashTool.cs` | `run_bash` |
-| `ShimmerChatBuiltin/Shell/ShellWaitTool.cs` | `shell_wait`（配套工具） |
-| `ShimmerChatBuiltin/Shell/ShellTerminateTool.cs` | `shell_terminate`（配套工具） |
+| `ShimmerChatBuiltin/Shell/ShellWaitTool.cs` | `shell_wait`（独立工具，需显式启用） |
+| `ShimmerChatBuiltin/Shell/ShellTerminateTool.cs` | `shell_terminate`（独立工具，需显式启用） |
 | `ShimmerChatBuiltin/Shell/ShellBackgroundRun.cs` | 后台运行登记、等待、终止与 30 分钟存活上限 |
-| `ShimmerChatLib/Generation/ToolCompanionExtensions.cs` | 工具加载时自动追加并去重配套工具 |
-| `ShimmerChatBuiltin.Tests/Shell/ShellToolsTests.cs` | 四个工具、配套工具、超时策略、确认/终止测试 |
+| `ShimmerChatBuiltin.Tests/Shell/ShellToolsTests.cs` | 四个命令工具、等待/终止工具、超时策略、确认/终止测试 |
