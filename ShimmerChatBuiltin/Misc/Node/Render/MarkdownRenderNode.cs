@@ -3,6 +3,7 @@ using Markdig;
 using ShimmerChatBuiltin.Misc.Node.Render.Katex;
 using ShimmerChatLib;
 using ShimmerChatLib.Generation;
+using ShimmerChatLib.Interface;
 
 namespace ShimmerChatBuiltin.Misc.Node.Render
 {
@@ -29,11 +30,24 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
         [NodeProperty("prop.markdown.math_output", HintKey = "prop.markdown.math_output.hint", Order = 30)]
         public MathOutputMode MathOutput { get; set; } = MathOutputMode.MathML;
 
+        [NodeProperty("prop.markdown.max_nesting_depth", HintKey = "prop.markdown.max_nesting_depth.hint", Order = 40)]
+        public int MaximumNestingDepth { get; set; } = 128;
+
         public void Execute(RenderNodeExecutionContext context)
         {
             var content = context.Env.GetContent();
             if (string.IsNullOrEmpty(content))
                 return;
+
+            if (MaximumNestingDepth <= 0)
+            {
+                var localKey = "node_err.markdown_invalid_max_nesting_depth";
+                var message = context.Env.Loc?.Format(localKey, MaximumNestingDepth);
+                if (string.IsNullOrWhiteSpace(message) || message == localKey)
+                    message = $"Markdown render: maximum nesting depth must be greater than zero (got {MaximumNestingDepth}).";
+                throw new RenderNodeException(
+                    NodeErrorCodes.ParameterError, message, context.CurrentNodeId, context.CurrentNodeName);
+            }
 
             var html = Markdown.ToHtml(content, GetPipeline());
             context.Env.UpdateContent(html, context.CurrentNodeName ?? GetType().Name, GetType().Name);
@@ -41,13 +55,17 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
 
         private MarkdownPipeline GetPipeline()
         {
-            var key = new PipelineKey(EnablePipeTables, EnableMath, MathOutput);
+            var key = new PipelineKey(EnablePipeTables, EnableMath, MathOutput, MaximumNestingDepth);
             return Pipelines.GetOrAdd(key, static k =>
             {
-                var builder = new MarkdownPipelineBuilder();
+                var builder = new MarkdownPipelineBuilder
+                {
+                    MaximumNestingDepth = k.MaximumNestingDepth
+                };
                 if (k.PipeTables)
                 {
                     builder.UsePipeTables();
+                    builder.Extensions.Add(new PipeTableDepthGuardExtension());
                     builder.Extensions.Add(new TableScrollMarkdownExtension());
                 }
                 if (k.Math)
@@ -56,6 +74,6 @@ namespace ShimmerChatBuiltin.Misc.Node.Render
             });
         }
 
-        private readonly record struct PipelineKey(bool PipeTables, bool Math, MathOutputMode MathOutput);
+        private readonly record struct PipelineKey(bool PipeTables, bool Math, MathOutputMode MathOutput, int MaximumNestingDepth);
     }
 }

@@ -15,7 +15,8 @@ public class MarkdownRenderNodeTests
     private static string Render(string markdown,
         bool enableMath = true,
         MathOutputMode mathOutput = MathOutputMode.MathML,
-        bool enablePipeTables = true)
+        bool enablePipeTables = true,
+        int maximumNestingDepth = 128)
     {
         var env = new RenderEnv(markdown,
             new Mock<ITreeNodeSerializer>().Object,
@@ -24,7 +25,8 @@ public class MarkdownRenderNodeTests
         {
             EnableMath = enableMath,
             MathOutput = mathOutput,
-            EnablePipeTables = enablePipeTables
+            EnablePipeTables = enablePipeTables,
+            MaximumNestingDepth = maximumNestingDepth
         };
 
         node.Execute(new RenderNodeExecutionContext(env));
@@ -181,5 +183,81 @@ public class MarkdownRenderNodeTests
         html.Should().Contain("<table");
         html.Should().Contain("value-4999");
         html.Should().NotContain("too deeply nested");
+    }
+
+    [Fact]
+    public void VeryLargeFormattedPipeTable_IsRenderedWithDefaultNestingDepth()
+    {
+        // 回归：Markdig 1.6–1.8 把整张管道表格当作一个行内流解析，带格式的单元格会累积
+        // 未闭合的强调分隔符容器，最终撞上写死的 LargeDepthLimit(10240)——它与 MaximumNestingDepth
+        // 无关，默认配置下 1000×10 个加粗单元格就会抛「too deeply nested」。
+        const int rowCount = 1000;
+        const int columnCount = 10;
+        var header = "| " + string.Join(" | ", Enumerable.Range(0, columnCount).Select(c => $"H{c}")) + " |";
+        var separator = "| " + string.Join(" | ", Enumerable.Repeat("---", columnCount)) + " |";
+        var rows = Enumerable.Range(0, rowCount)
+            .Select(r => "| " + string.Join(" | ",
+                Enumerable.Range(0, columnCount).Select(c => $"**v{r}-{c}**")) + " |");
+        var markdown = header + "\n" + separator + "\n" + string.Join('\n', rows);
+
+        var html = Render(markdown);
+
+        html.Should().Contain("<table");
+        html.Should().Contain("<strong>v999-9</strong>");
+        html.Split("<strong>").Length.Should().Be(rowCount * columnCount + 1);
+        html.Should().NotContain("**");
+    }
+
+    [Fact]
+    public void LargeFormattedPipeTable_PreservesUnescapedPipeInsideInlineCode()
+    {
+        // 修复大表格深度问题时不能改用更严格的 GFM 块级表格解析：它会把代码段里的 `|`
+        // 当成列分隔符，破坏模型常见的 ``| `a | b` | c |`` 输出。
+        var rows = Enumerable.Range(0, 1500)
+            .Select(r => $"| **{r}** | `a | b` | plain |");
+        var markdown = "| id | code | note |\n| --- | --- | --- |\n" + string.Join('\n', rows);
+
+        var html = Render(markdown);
+
+        html.Should().Contain("<strong>1499</strong>");
+        html.Should().Contain("<code>a | b</code>");
+    }
+
+    [Fact]
+    public void MaximumNestingDepth_AllowsValidDeeplyNestedDocument()
+    {
+        var markdown = string.Concat(Enumerable.Repeat("> ", 200)) + "deep";
+
+        var defaultRender = () => Render(markdown);
+        defaultRender.Should().Throw<ArgumentException>().WithMessage("*too deeply nested*");
+
+        var html = Render(markdown, maximumNestingDepth: 512);
+
+        html.Should().Contain("deep");
+        html.Split("<blockquote>").Length.Should().Be(200 + 1);
+    }
+
+    [Fact]
+    public void MaximumNestingDepth_IsPartOfPipelineCacheKey()
+    {
+        var markdown = string.Concat(Enumerable.Repeat("> ", 200)) + "deep";
+
+        // 先用高深度渲染以写入缓存，再用相同内容与默认深度渲染；若 key 漏掉深度，会复用旧管线而不报错。
+        Render(markdown, maximumNestingDepth: 512).Should().Contain("deep");
+
+        var defaultRender = () => Render(markdown);
+        defaultRender.Should().Throw<ArgumentException>().WithMessage("*too deeply nested*");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void InvalidMaximumNestingDepth_ThrowsParameterError(int maximumNestingDepth)
+    {
+        var act = () => Render("hello", maximumNestingDepth: maximumNestingDepth);
+
+        var exception = act.Should().Throw<RenderNodeException>().Which;
+        exception.Code.Should().Be(NodeErrorCodes.ParameterError);
+        exception.Message.Should().Contain(maximumNestingDepth.ToString());
     }
 }

@@ -68,7 +68,7 @@
   "node.post_csharp_script": "执行 C#（后生成）",
   "node.post_csharp_script.desc": "在当前位置直接执行一段可信 C# 脚本，可读写本轮响应、对话与循环控制状态（ResponseText / ResponseMessage / LoopDirective / SharedState 等）。脚本在宿主进程内全权限运行、没有沙箱；编译失败或抛出异常时显式失败，运行期失败不回滚已发生的副作用。",
   "node.markdown_render": "Markdown 渲染",
-  "node.markdown_render.desc": "把消息文本按 Markdig 渲染为 HTML，可开关管道表格与数学公式（KStyleMath）",
+  "node.markdown_render.desc": "把消息文本按 Markdig 渲染为 HTML，可开关管道表格与数学公式（KStyleMath），并可配置最大嵌套深度",
   "node.html_sanitize": "HTML 安全清理",
   "node.html_sanitize.desc": "清理消息 HTML：移除脚本、事件处理器与危险标签/URL，把内嵌样式表和 @keyframes 限定在消息作用域内，避免 CSS 污染整个页面；代码块与行内代码的源码展示原样保留。必须排在 Markdown 渲染之后、SVG 渲染 / 代码高亮 / 代码块工具条之前",
   "node.render_if": "渲染条件分支",
@@ -228,5 +228,6 @@
   "node_err.csharp_script_code_empty": "C# 脚本不能为空。",
   "node_err.csharp_script_compile_failed": "C# 脚本编译失败：{0}",
   "node_err.csharp_script_runtime_failed": "C# 脚本执行失败：{0}",
-  "node_err.template_render_failed": "模板渲染失败：{0}"
+  "node_err.template_render_failed": "模板渲染失败：{0}",
+  "node_err.markdown_invalid_max_nesting_depth": "Markdown 渲染：最大嵌套深度必须大于 0（当前 {0}）。"
 }

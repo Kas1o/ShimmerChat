@@ -68,7 +68,7 @@
   "node.post_csharp_script": "Run C# (Post-Generation)",
   "node.post_csharp_script.desc": "Directly runs a trusted C# script at this position with read/write access to this round's response, conversation and loop control state (ResponseText / ResponseMessage / LoopDirective / SharedState, etc.). Scripts run in-process with full trust and no sandbox; compilation failures and exceptions fail explicitly, and runtime failures do not roll back side effects that already happened.",
   "node.markdown_render": "Markdown Render",
-  "node.markdown_render.desc": "Renders message text to HTML with Markdig, with pipe tables and math formulas (KStyleMath) as toggles",
+  "node.markdown_render.desc": "Renders message text to HTML with Markdig, with pipe tables, math formulas (KStyleMath) and maximum nesting depth configurable",
   "node.html_sanitize": "HTML Sanitizer",
   "node.html_sanitize.desc": "Sanitizes message HTML: removes scripts, event handlers and dangerous tags / URLs, and confines embedded stylesheets and @keyframes to the message scope so CSS cannot leak into the page. Code block and inline code source display is preserved verbatim. Must run after Markdown Render and before SVG Render / Code Highlight / Code Block Actions",
   "node.render_if": "Render If",
@@ -228,5 +228,6 @@
   "node_err.csharp_script_code_empty": "C# script cannot be empty.",
   "node_err.csharp_script_compile_failed": "C# script failed to compile: {0}",
   "node_err.csharp_script_runtime_failed": "C# script failed at runtime: {0}",
-  "node_err.template_render_failed": "Template rendering failed: {0}"
+  "node_err.template_render_failed": "Template rendering failed: {0}",
+  "node_err.markdown_invalid_max_nesting_depth": "Markdown render: maximum nesting depth must be greater than zero (got {0})."
 }

@@ -24,6 +24,8 @@
   "prop.markdown.enable_math.hint": "Render $...$, $$...$$, \\(...\\) and \\[...\\] as formulas (KStyleMath, a pure C# port of KaTeX). Code blocks and \\$ are unaffected.",
   "prop.markdown.math_output": "Math output",
   "prop.markdown.math_output.hint": "MathML: MathML only, rendered natively by the browser, no extra stylesheet needed. KatexHtml: KaTeX-compatible HTML + MathML (accessibility copy + visual copy); katex.min.css must be loaded first, otherwise each formula is shown twice and the layout breaks. Enable it by adding @import url(\"/katex/katex.min.css\"); to the theme's custom CSS.",
+  "prop.markdown.max_nesting_depth": "Maximum nesting depth",
+  "prop.markdown.max_nesting_depth.hint": "Maximum nesting depth allowed when Markdig parses and renders Markdown. Defaults to 128 and must be greater than 0. Ordinary documents do not need a higher value; raise it only when valid deeply nested markup (very deep quotes or lists) is rejected by the depth limit. Larger values increase parsing cost and rendering stack usage. Large tables are handled separately by the table parser and do not depend on this value.",
   "prop.html_sanitize.allow_style_tags": "Allow embedded stylesheets",
   "prop.html_sanitize.allow_style_tags.hint": "When enabled, <style> in the message is kept but every selector and animation name is prefixed with a message-local scope; when disabled, <style> elements are removed",
   "prop.html_sanitize.allow_inline_styles": "Allow style attributes",

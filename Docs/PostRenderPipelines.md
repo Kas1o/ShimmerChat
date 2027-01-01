@@ -298,7 +298,7 @@ public class RenderNodeException : Exception
 |------|------|
 | `RenderSequenceNode` | 顺序执行子节点，各子节点通过 `GetContent`/`UpdateContent` 读写内容 |
 | `RenderIfNode` | 按 `RenderNodeExecutionContext.Position` 分支：命中执行 `Then`，否则执行 `Else`（可留空） |
-| `MarkdownRenderNode` | Markdown → HTML 渲染（基于 Markdig，可配置 PipeTables 与数学公式） |
+| `MarkdownRenderNode` | Markdown → HTML 渲染（基于 Markdig，可配置 PipeTables、数学公式与最大嵌套深度） |
 | `HtmlSanitizeNode` | 清理消息 HTML（脚本、事件处理器、危险标签与 URL），隔离内嵌 CSS 作用域，保护代码输出；**必须排在 Markdown 之后、SVG 直出 / 代码高亮 / 代码块工具条之前** |
 | `CodeHighlightNode` | 给围栏代码块加语法高亮，**必须排在 Markdown 渲染之后**；可配置跳过着色的语言（默认 `svg,mermaid`）与最大块长度 |
 | `CodeBlockActionsNode` | 给代码块加语言标签与复制 / 下载按钮（行为在 `wwwroot/js/code-block-actions.js`，事件委托）；可配置跳过的语言（默认 `svg,mermaid`，与高亮节点共用默认值）；与高亮节点先后顺序无关 |
@@ -396,10 +396,26 @@ SVG（补齐 `xmlns`、编码声明为 UTF-8），保证文件可独立打开。
 
 ### 大表格与渲染结果缓存
 
-Markdig 已升级到 1.6.x。旧版（0.41）的管道表格解析器会为每个单元格建立嵌套结构，
+Markdown 渲染使用 Markdig 1.6.x。旧版（0.41）的管道表格解析器会为每个单元格建立嵌套结构，
 几千行的表格就会触发 Markdig 的 AST 深度限制并抛出
-`Markdown elements in the input are too deeply nested`；1.x 改用扁平的表格结构，
-数千行的表格可以正常渲染。开启 PipeTables 时，`MarkdownRenderNode` 通过
+`Markdown elements in the input are too deeply nested`。升级到 1.x 后，普通大表格已可正常渲染，
+但仍有两层限制需要区分：
+
+| 限制 | 是否可配置 | 行为 |
+|------|------------|------|
+| `MarkdownRenderNode.MaximumNestingDepth` | 是，默认 `128`，必须大于 `0` | 透传给 `MarkdownPipelineBuilder.MaximumNestingDepth`，限制解析与渲染阶段 AST 的嵌套深度。用于合法但很深的引用、列表等；调大会增加解析开销与渲染栈占用。非正数在节点执行时显式抛出 `RenderNodeException`（`PARAM_ERROR`），不会静默使用默认值。该值是管线缓存 key 的一部分，修改后不会复用旧管线。 |
+| Markdig 内部 `LargeDepthLimit = 10240` | 否，写死在 Markdig 中 | 与 `MaximumNestingDepth` 无关。用于限制超长行内分隔符链等病态输入；Markdig 1.6–1.8 中大量带格式单元格的管道表格仍会触发它。 |
+
+大表格的剩余问题与 `PipeTableDepthGuardExtension`：Markdig 1.x 虽然把表格的单元格改成了扁平结构，
+但整张表格仍作为同一个段落的行内流解析，`**` / `*` 等强调分隔符在后处理前会一层层嵌套。
+每个单元格都带格式时（例如 1000 行 × 10 列的 `**value**`），解析期就会累积上万个开放容器并撞上
+`LargeDepthLimit`，抛出同一条异常——即使把 `MaximumNestingDepth` 调大也无效（上游 1.8.0 仍可复现）。
+`PipeTableDepthGuardExtension` 在嵌套深度达到 `1024` 时让表格边界（`|` 与换行）直接挂回根节点，
+由后续的单元格拆分与强调后处理继续处理；普通大小文档的输出与原解析器一致。没有改用
+`PipeTableOptions.UseGfmRules` 的块级 GFM 解析器，因为它会把行内代码中未转义的 `|` 当作列分隔符，
+改变现有宽松管道表格的渲染结果。升级 Markdig 前应先复核该扩展是否仍有必要、是否仍与新的解析器实现兼容。
+
+开启 PipeTables 时，`MarkdownRenderNode` 通过
 `TableScrollMarkdownExtension` 将 Markdown 表格包进 `.chat-table-scroll` 容器，
 聊天外壳让宽表在容器内横向滚动并保留表格的原生列宽分配；
 直接写入 HTML 的原始 `<table>` 不会被二次包裹，由 `.chat-msg-body table` 的样式兜底滚动。
