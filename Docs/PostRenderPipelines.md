@@ -299,6 +299,7 @@ public class RenderNodeException : Exception
 | `RenderSequenceNode` | 顺序执行子节点，各子节点通过 `GetContent`/`UpdateContent` 读写内容 |
 | `RenderIfNode` | 按 `RenderNodeExecutionContext.Position` 分支：命中执行 `Then`，否则执行 `Else`（可留空） |
 | `MarkdownRenderNode` | Markdown → HTML 渲染（基于 Markdig，可配置 PipeTables、数学公式与最大嵌套深度） |
+| `RawTextRenderNode` | 原始纯文本渲染：只做 HTML 转义，不解析 Markdown / HTML，用于思维链等未经标记渲染的模型原文 |
 | `HtmlSanitizeNode` | 清理消息 HTML（脚本、事件处理器、危险标签与 URL），隔离内嵌 CSS 作用域，保护代码输出；**必须排在 Markdown 之后、SVG 直出 / 代码高亮 / 代码块工具条之前** |
 | `CodeHighlightNode` | 给围栏代码块加语法高亮，**必须排在 Markdown 渲染之后**；可配置跳过着色的语言（默认 `svg,mermaid`）与最大块长度 |
 | `CodeBlockActionsNode` | 给代码块加语言标签与复制 / 下载按钮（行为在 `wwwroot/js/code-block-actions.js`，事件委托）；可配置跳过的语言（默认 `svg,mermaid`，与高亮节点共用默认值）；与高亮节点先后顺序无关 |
@@ -306,10 +307,20 @@ public class RenderNodeException : Exception
 | `RegexReplaceNode` | 正则表达式替换（IgnoreCase/Multiline/Singleline） |
 | `RenderCallNode` | 引用 `RenderModifierPreset`，通过 `context.Env.Serializer` + `KVData` 加载 |
 
-默认预设为 `RenderSequenceNode → [RenderIfNode(Position = Body, Then = MarkdownRenderNode), HtmlSanitizeNode]`：
-只有消息正文做 Markdown 渲染，思维链等位置不做 Markdown，但**所有位置都会经过 `HtmlSanitizeNode` 清理**，
-避免思维链等区域直接注入未清理的 HTML。需要恢复旧的「所有位置都 Markdown」行为时，
+默认预设为 `RenderSequenceNode → [RenderIfNode(Position = Body, Then = MarkdownRenderNode, Else = RawTextRenderNode), HtmlSanitizeNode]`：
+只有消息正文做 Markdown 渲染；思维链等位置不做 Markdown，而是先由 `RawTextRenderNode` 按原始纯文本做 HTML 转义，
+再经过 `HtmlSanitizeNode`。**`HtmlSanitizeNode` 的输入必须是 HTML**——模型原文里的 `<T: Ord>`、`a < b` 等片段
+如果未经转义直接交给它，会被 AngleSharp 当作标签；不允许的标签被 Ganss.Xss 连同全部子节点移除，未闭合的
+“标签”会把后面整段文本都当成子节点吞掉。需要恢复旧的「所有位置都 Markdown」行为时，
 把 `RenderIfNode` 的 `Then` 直接换成 `MarkdownRenderNode`（或把 `MarkdownRenderNode` 提到 `RenderIfNode` 之前）。
+
+### 原始纯文本渲染（RawTextRenderNode）
+
+`RawTextRenderNode` 用 `WebUtility.HtmlEncode` 把 `&`、`<`、`>`、引号等转成 HTML 实体，内容按字面原样显示：
+不解析 Markdown、不识别 HTML 标签，也不改变空白与换行字符本身（换行如何呈现由界面 CSS 决定）。
+输出本身已是安全的 HTML 文本，可继续经过 `HtmlSanitizeNode` 而不会丢失内容；没有需要转义的字符时
+不调用 `UpdateContent`，不记录变更。默认预设把它放在 `RenderIfNode` 的 `Else` 分支，覆盖 `Thinking` 等非正文位置。
+若自定义树要在 `Thinking` 上渲染 Markdown 或受信任的 HTML，可自行替换该分支，但产出 HTML 后仍应经过 `HtmlSanitizeNode`。
 
 「跳过语言」的语义在两处一致：`CodeHighlightNode.SkipLanguages` 与 `CodeBlockActionsNode.SkipLanguages`
 都按 `<code>` 的 `language-xxx` / `lang-xxx` 识别（逗号、分号或空白分隔，大小写不敏感），默认值由
@@ -318,7 +329,8 @@ public class RenderNodeException : Exception
 
 ### HTML 安全清理与 CSS 隔离（HtmlSanitizeNode）
 
-`HtmlSanitizeNode` 在渲染管线的正文阶段清理模型产出的 HTML（基于 HtmlSanitizer + AngleSharp）：
+`HtmlSanitizeNode` 在渲染管线里清理模型产出的 HTML（基于 HtmlSanitizer + AngleSharp）。它只处理 HTML：
+纯文本来源（如默认预设里的思维链）必须先经 `RawTextRenderNode` 转义，否则代码里的尖括号会被当成标签解析：
 
 - **JS 清理**：移除 `<script>`、`<iframe>`、`<object>`、`<embed>`、`<link>`、`<meta>`、`<base>`、`<template>` 等
   危险或会加载外部文档的标签；移除所有 `on*` 事件处理器、`srcdoc` 等属性；`href` / `src` 等 URL 属性按协议白名单过滤，

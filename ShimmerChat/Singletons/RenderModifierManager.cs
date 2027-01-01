@@ -203,10 +203,14 @@ namespace ShimmerChat.Singletons
                             {
                                 Position = RenderPosition.Body,
                                 Then = new RenderModifierNodeWrapper(
-                                    new MarkdownRenderNode(), "Markdown Render")
+                                    new MarkdownRenderNode(), "Markdown Render"),
+                                // 思维链等非正文位置是未经标记渲染的模型原文：先按纯文本
+                                // 转义再交给清理节点，避免 `<T: Ord>` 之类被当成 HTML 标签。
+                                Else = new RenderModifierNodeWrapper(
+                                    new RawTextRenderNode(), "Raw Text Render")
                             }, "Only Body"),
-                            // 正文与思维链都可能是模型产出的不可信 HTML：正文在 Markdown
-                            // 之后清理，思维链保持原文形态只做清理。必须排在 SVG 直出与
+                            // 正文经 Markdown 渲染后是不可信 HTML；思维链已由 RawTextRenderNode
+                            // 转义成纯文本，这里再统一清理作为安全边界。必须排在 SVG 直出与
                             // 代码高亮之前。
                             new RenderModifierNodeWrapper(new HtmlSanitizeNode(), "HTML Sanitizer")
                         ]

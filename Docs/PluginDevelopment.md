@@ -708,7 +708,8 @@ public sealed class MyViewConfig : IChatViewConfig
   不要给消息区再加 `@onscroll` 处理器——每个 scroll 事件往返服务端会让整段对话按消息数重渲染一遍。
 - 自行渲染消息正文时应把 `allowCacheWrites: !message.IsStreaming` 传给 `IMessageDisplayService.Render`；
   正文与思维链应分别传 `RenderPosition.Body` / `RenderPosition.Thinking`，渲染树可据此只对特定区域做处理
-  （默认预设只对正文做 Markdown 渲染，但正文与思维链都会经过 `HtmlSanitizeNode` 清理并隔离内嵌 CSS）；
+  （默认预设只对正文做 Markdown 渲染；思维链先经 `RawTextRenderNode` 按原始纯文本转义，再与正文一样经过
+  `HtmlSanitizeNode` 清理并隔离内嵌 CSS）；
   是否复用渲染结果由渲染树里的 `RenderSequenceNode.CacheOutput` 决定，
   组件层不再维护第二套缓存。
   缓存区域内的节点必须是确定性渲染，读外部状态的节点应放在缓存区域之外。

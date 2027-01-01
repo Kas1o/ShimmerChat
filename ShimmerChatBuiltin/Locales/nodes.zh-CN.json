@@ -69,6 +69,8 @@
   "node.post_csharp_script.desc": "在当前位置直接执行一段可信 C# 脚本，可读写本轮响应、对话与循环控制状态（ResponseText / ResponseMessage / LoopDirective / SharedState 等）。脚本在宿主进程内全权限运行、没有沙箱；编译失败或抛出异常时显式失败，运行期失败不回滚已发生的副作用。",
   "node.markdown_render": "Markdown 渲染",
   "node.markdown_render.desc": "把消息文本按 Markdig 渲染为 HTML，可开关管道表格与数学公式（KStyleMath），并可配置最大嵌套深度",
+  "node.raw_text_render": "原始文本渲染",
+  "node.raw_text_render.desc": "把内容当作原始纯文本：只做 HTML 转义后按字面原样显示，不解析 Markdown 与 HTML。用于思维链等未经标记渲染的模型原文，避免代码里的 <T: Ord>、a < b 等片段被当成标签吞掉",
   "node.html_sanitize": "HTML 安全清理",
   "node.html_sanitize.desc": "清理消息 HTML：移除脚本、事件处理器与危险标签/URL，把内嵌样式表和 @keyframes 限定在消息作用域内，避免 CSS 污染整个页面；代码块与行内代码的源码展示原样保留。必须排在 Markdown 渲染之后、SVG 渲染 / 代码高亮 / 代码块工具条之前",
   "node.render_if": "渲染条件分支",

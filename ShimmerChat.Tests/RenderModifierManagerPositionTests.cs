@@ -1,3 +1,4 @@
+using System.Net;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -31,7 +32,8 @@ public class RenderModifierManagerPositionTests
             .Setup(p => p.GetImplementingTypes(typeof(IRenderModifierNode)))
             .Returns([
                 typeof(RenderSequenceNode), typeof(RenderCallNode), typeof(RenderIfNode),
-                typeof(MarkdownRenderNode), typeof(HtmlSanitizeNode), typeof(CapturingRenderNode)
+                typeof(MarkdownRenderNode), typeof(RawTextRenderNode), typeof(HtmlSanitizeNode),
+                typeof(CapturingRenderNode)
             ]);
 
         var serializer = new RenderModifierNodeSerializer(
@@ -73,7 +75,7 @@ public class RenderModifierManagerPositionTests
     }
 
     [Fact]
-    public void DefaultPreset_SanitizesUntrustedHtmlInBodyAndThinking()
+    public void DefaultPreset_SanitizesBodyHtmlAndEscapesThinkingHtml()
     {
         var (manager, _, _) = Build();
         const string payload =
@@ -89,11 +91,34 @@ public class RenderModifierManagerPositionTests
         body.Should().NotContain("<script");
         body.Should().Contain("<p>safe</p>");
 
-        thinking.Should().NotContain("onerror");
+        // 思维链是纯文本：原始 HTML 只能按字面显示，不能成为活动标签。
+        thinking.Should().NotContain("<img");
         thinking.Should().NotContain("<script");
-        thinking.Should().Contain("<p>safe</p>");
-        // 思维链不做 Markdown 渲染，但同样必须经过清理。
+        thinking.Should().NotContain("<p>safe</p>");
+        thinking.Should().Contain("&lt;img");
+        WebUtility.HtmlDecode(thinking).Should().Be(payload);
+        // 思维链不做 Markdown 渲染。
         thinking.Should().NotContain("<strong>");
+    }
+
+    [Fact]
+    public void DefaultPreset_ThinkingWithRustGenerics_IsEscapedInsteadOfTruncated()
+    {
+        var (manager, _, _) = Build();
+        const string raw =
+            "Now let me look at this code's `merge`:\n```rust\n" +
+            "fn merge<T: Ord>(v: &mut [T], mid: usize) {\n" +
+            "    // Sort the blocks on their anchor elements, while\n" +
+            "    let hidden_tail = 42;\n}\n```";
+
+        var (thinking, _) = manager.RenderWithLog(null, raw, null,
+            allowCacheWrites: true, RenderPosition.Thinking);
+
+        thinking.Should().Contain("fn merge&lt;T: Ord&gt;(v: &amp;mut [T], mid: usize) {");
+        thinking.Should().Contain("// Sort the blocks on their anchor elements, while");
+        thinking.Should().Contain("let hidden_tail = 42;");
+        thinking.Should().NotContain("<T:");
+        WebUtility.HtmlDecode(thinking).Should().Be(raw);
     }
 
     [Fact]
